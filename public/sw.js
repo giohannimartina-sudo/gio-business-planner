@@ -1,4 +1,9 @@
-const CACHE='gio-planner-mobile-test003';
-self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['/','/planner.html','/gio-mobile-test003.css?v=003','/gio-mobile-test003.js?v=003'])).catch(()=>{}))});
-self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
-self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;e.respondWith(fetch(e.request).then(r=>{const copy=r.clone();caches.open(CACHE).then(c=>c.put(e.request,copy)).catch(()=>{});return r}).catch(()=>caches.match(e.request)))})
+const CACHE='gio-planner-shell-005';
+self.addEventListener('install',e=>{e.waitUntil(self.skipWaiting())});
+self.addEventListener('activate',e=>{e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('gio-planner-')&&k!==CACHE)await caches.delete(k);await self.clients.claim()})())});
+self.addEventListener('fetch',e=>{
+ const q=e.request,u=new URL(q.url);
+ if(q.method!=='GET'||u.origin!==self.location.origin||u.pathname.startsWith('/api/'))return;
+ if(q.mode!=='navigate'&&!/\.(html|js|css|png|svg|ico|webmanifest)$/.test(u.pathname))return;
+ e.respondWith((async()=>{try{const r=await fetch(q,{cache:'no-store'});if(r.ok){const c=await caches.open(CACHE);await c.put(q,r.clone()).catch(()=>{})}return r}catch(err){const r=await caches.match(q);if(r)return r;throw err}})());
+});
