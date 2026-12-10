@@ -240,7 +240,7 @@ html[data-gio-theme="dark"] body{background:#080a0f!important;color:#f9fafb!impo
 <main>
 <div class="userbar">
   <div><b>Ingelogd als: <span id="currentUserLabel">-</span></b><br><small>Laatste update: <span id="lastSync">-</span></small></div>
-  <div><button class="btn2" onclick="refreshData()">🔄 Verversen</button><button class="btn2" onclick="logout()">Uitloggen</button></div>
+  <div><button class="btn2" id="gioRefreshButton" onclick="gioRefreshCloud()">🔄 Verversen</button><button class="btn2" onclick="logout()">Uitloggen</button></div>
 </div>
 <h1 id="titel">Dashboard</h1>
 
@@ -1132,10 +1132,10 @@ function gioCloudRevisionKey(s,c){return 'gioCloudRevision:'+c.url+':'+s.user.id
 let gioSyncBase=null,gioSyncBusy=false,gioSyncConflict=false;
 function gioSyncSnapshot(){return JSON.stringify(data)}
 async function gioSyncRun(mode){
- if(gioSyncBusy)return;
+ if(gioSyncBusy)return false;
  gioSyncBusy=true;
  try{
- let s=await validCloudSession();if(!s&&mode!=='auto'){await cloudLogin();s=await validCloudSession()}if(!s)return;
+ let s=await validCloudSession();if(!s&&mode!=='auto'){await cloudLogin();s=await validCloudSession()}if(!s)return false;
  let c=await cloudConfig();if(!s.config||s.config.url!==c.url)throw Error('Cloudverbinding gewijzigd; log opnieuw in');
  let key=gioCloudRevisionKey(s,c),url=c.url+'/rest/v1/planner_data?user_id=eq.'+encodeURIComponent(s.user.id),headers={apikey:c.anonKey,Authorization:'Bearer '+s.access_token},before=gioSyncSnapshot();
  let r=await fetch(url+'&select=data,updated_at',{headers,cache:'no-store'});if(!r.ok)throw Error(await r.text());let rows=await r.json();if(rows.length!==1)throw Error('Geen unieke cloudadministratie gevonden');let remote=rows[0],rev=sessionStorage.getItem(key),dirty=gioSyncBase!==null&&before!==gioSyncBase;
@@ -1146,15 +1146,16 @@ async function gioSyncRun(mode){
  else if(remote.updated_at!==rev&&dirty){gioSyncConflict=true;cloudStatusMsg('Conflict: lokale en cloudgegevens gewijzigd. Maak een backup; niets overschreven.');return}
  else if(dirty){
  if(gioSyncConflict)return;
- let p=await fetch(url+'&updated_at=eq.'+encodeURIComponent(rev),{method:'PATCH',headers:{...headers,'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify({data:JSON.parse(before),updated_at:new Date().toISOString()})});if(!p.ok)throw Error(await p.text());let out=await p.json();if(out.length!==1){gioSyncConflict=true;cloudStatusMsg('Conflict: niets overschreven');return}sessionStorage.setItem(key,out[0].updated_at);gioSyncBase=before;cloudStatusMsg('gesynchroniseerd '+new Date().toLocaleTimeString('nl-NL'));return;
- }else if(remote.updated_at===rev)return;
+ let p=await fetch(url+'&updated_at=eq.'+encodeURIComponent(rev),{method:'PATCH',headers:{...headers,'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify({data:JSON.parse(before),updated_at:new Date().toISOString()})});if(!p.ok)throw Error(await p.text());let out=await p.json();if(out.length!==1){gioSyncConflict=true;cloudStatusMsg('Conflict: niets overschreven');return}sessionStorage.setItem(key,out[0].updated_at);gioSyncBase=before;cloudStatusMsg('gesynchroniseerd '+new Date().toLocaleTimeString('nl-NL'));return true;
+ }else if(remote.updated_at===rev)return true;
  if(gioSyncSnapshot()!==before)return;
- data=remote.data;['planning','uren','materiaal','leveranciers','materialen','vrijedagen','projecten','uitgaven','klanten','klantBetalingen','werkboek','voorraad','medewerkers','kmRegistraties','kmLocaties','offertes','facturen','notities'].forEach(k=>{if(!Array.isArray(data[k]))data[k]=[]});save();render();gioSyncBase=gioSyncSnapshot();sessionStorage.setItem(key,remote.updated_at);gioSyncConflict=false;cloudStatusMsg('gesynchroniseerd — '+data.uren.length+' urenregistraties');
+ data=remote.data;['planning','uren','materiaal','leveranciers','materialen','vrijedagen','projecten','uitgaven','klanten','klantBetalingen','werkboek','voorraad','medewerkers','kmRegistraties','kmLocaties','offertes','facturen','notities'].forEach(k=>{if(!Array.isArray(data[k]))data[k]=[]});save();render();gioSyncBase=gioSyncSnapshot();sessionStorage.setItem(key,remote.updated_at);gioSyncConflict=false;cloudStatusMsg('gesynchroniseerd — '+data.uren.length+' urenregistraties');return true;
  }catch(e){cloudStatusMsg('Synchronisatie: '+e.message)}finally{gioSyncBusy=false}
 }
 async function cloudPush(){return gioSyncRun('push')}
 async function cloudPull(){return gioSyncRun('pull')}
 setInterval(()=>{if(gioSyncBase!==null&&!gioSyncConflict&&navigator.onLine)gioSyncRun('auto')},15000);
+async function gioRefreshCloud(){let b=document.getElementById('gioRefreshButton');if(!b||b.disabled)return;b.disabled=true;b.textContent='⏳ Laden...';b.style.background='#b7791f';try{let ok=await gioSyncRun('auto');b.textContent=ok?'✓ Vernieuwd':'⚠ Niet vernieuwd';b.style.background=ok?'#15803d':'#b91c1c';if(ok)b.title='Laatste succesvolle synchronisatie: '+new Date().toLocaleString('nl-NL');else b.title='Controleer Cloud-status; bij eerste gebruik eerst backup en cloudgegevens ophalen';}finally{b.disabled=false}}
 function downloadBackup(){let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='GIO_Business_Planner_PRO_Backup_'+today()+'.json';a.click();URL.revokeObjectURL(a.href)}
 const gioOldShow=show;show=function(id,btn){gioOldShow(id,btn||document.querySelector(`nav button[onclick*="${id}"]`)||document.querySelector('nav button'));if(id==='projectkaartpro')renderProjectkaartPro();if(id==='betalingen')renderBetalingen();if(id==='cloud')renderCloud()}
 const gioOldRender=render;render=function(){gioOldRender();fillProSelects();renderProjectkaartPro();renderBetalingen();renderProjectClock(); if(document.getElementById('kNogOntvangen')) kNogOntvangen.innerText=euro((data.projecten||[]).reduce((s,p)=>s+Math.max(0,financeTotals(p.naam).openMateriaal),0));}
