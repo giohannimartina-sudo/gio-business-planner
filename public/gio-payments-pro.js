@@ -24,7 +24,8 @@ function projectHours(name){
 }
 function labourValue(name,p){
   if(Number(p?.arbeidBedrag)>0)return Number(p.arbeidBedrag);
-  return projectHours(name)*hourlyRate();
+  return data.uren.filter(u=>(u.project||u.projectNaam)===name)
+    .reduce((sum,u)=>sum+gioAmountHour({...u,uren:u.uren??u.aantalUren},hourlyRate()),0);
 }
 function materialValue(name){
   return data.materiaal.filter(m=>(m.project||m.projectNaam)===name && m.doorberekenen!==false)
@@ -37,7 +38,7 @@ function paidValue(name){
   return paymentsFor(name).reduce((s,b)=>s+(Number(b.bedrag)||0),0);
 }
 function totalsFor(p){
-  const name=projectName(p), labour=labourValue(name,p), material=materialValue(name), total=labour+material, paid=paidValue(name);
+  const name=projectName(p), labour=labourValue(name,p), material=materialValue(name), total=gioMoneyRound(labour+material+gioProjectExtraCharges(name).totaal), paid=gioMoneyRound(paidValue(name));
   return {name,labour,material,total,paid,open:Math.max(0,total-paid),over:Math.max(0,paid-total)};
 }
 function status(p,t){
@@ -120,7 +121,7 @@ window.gioPaySelect=()=>{
       <div><small>Openstaand</small><b>${money(t.open)}</b></div>
       <div><small>Status</small><b>${esc(st)}</b></div>
     </div>`;
-  if(t.open>0)$('gioPayAmount').value=t.open.toFixed(2);
+  $('gioPayAmount').value=t.open>0?t.open.toFixed(2):'';
 };
 
 window.gioPaySave=()=>{
@@ -128,6 +129,9 @@ window.gioPaySave=()=>{
   const p=selectedProject();if(!p){alert('Kies eerst een project.');return}
   const amount=Number($('gioPayAmount').value)||0;
   if(amount===0){alert('Vul een bedrag in.');return}
+  if($('gioPayType').value!=='Correctie' && (amount<0||amount>gioMoneyRound(totalsFor(p).open))){
+    return alert('Controleer het bedrag en het openstaande saldo.');
+  }
   const n=projectName(p);
   data.klantBetalingen.unshift({
     id:'pay-'+Date.now(),

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 export default function Home() {
   const enhancePlanner = useCallback((event) => {
@@ -252,8 +252,17 @@ export default function Home() {
     }, 7600);
   }, []);
 
+  const planner = useRef(null);
+  useEffect(() => {
+    const frame = planner.current;
+    if (frame?.contentDocument?.readyState === 'complete' && frame.contentDocument.URL !== 'about:blank') {
+      enhancePlanner({currentTarget: frame});
+    }
+  }, [enhancePlanner]);
+
   return (
     <iframe
+      ref={planner}
       src="/planner.html"
       title="GIO Business Planner PRO"
       onLoad={enhancePlanner}

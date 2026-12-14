@@ -48,7 +48,7 @@ function inject(){
 function fill(){
  $('gioInvoiceClient').innerHTML='<option value="">Kies klant</option>'+data.klanten.map(k=>`<option>${esc(k.naam||'')}</option>`).join('');
  $('gioInvoiceProject').innerHTML='<option value="">Niet gekoppeld</option>'+data.projecten.map(p=>`<option>${esc(p.naam||p.project||'')}</option>`).join('');
- $('gioInvoiceOffer').innerHTML='<option value="">Niet gekoppeld</option>'+data.offertes.map(o=>`<option value="${esc(o.id)}">${esc(o.nummer)} — ${esc(o.klant)}</option>`).join('');
+ $('gioInvoiceOffer').innerHTML='<option value="">Niet gekoppeld</option>'+data.offertes.filter(o=>o.id!=null).map(o=>`<option value="${esc(o.id)}">${esc(o.nummer)} — ${esc(o.klant)}</option>`).join('');
 }
 function renderLines(){
  $('gioInvoiceLines').innerHTML=lines.map((l,i)=>`<div class="gioInvoiceLine">
@@ -88,7 +88,7 @@ window.gioSaveInvoice=()=>{
 }
 window.gioRenderInvoices=()=>{
  ensure();const q=($('gioInvoiceSearch')?.value||'').toLowerCase(),sf=$('gioInvoiceStatusFilter')?.value||'';
- const all=data.facturen.map(inv=>({...inv,calcStatus:status(inv)}));
+ const all=data.facturen.filter(inv=>Array.isArray(inv.regels)).map(inv=>({...inv,calcStatus:status(inv)}));
  const rows=all.filter(inv=>(!sf||inv.calcStatus===sf)&&(!q||[inv.nummer,inv.klant,inv.project].join(' ').toLowerCase().includes(q)));
  const total=all.reduce((s,i)=>s+totals(i).incl,0),paid=all.reduce((s,i)=>s+totals(i).paid,0),open=all.reduce((s,i)=>s+totals(i).open,0),late=all.filter(i=>i.calcStatus==='Te laat').length;
  $('gioInvoiceSummary').innerHTML=`<div><small>Totaal gefactureerd</small><b>${eur(total)}</b></div><div><small>Betaald</small><b>${eur(paid)}</b></div><div><small>Openstaand</small><b>${eur(open)}</b></div><div><small>Te laat</small><b>${late}</b></div>`;

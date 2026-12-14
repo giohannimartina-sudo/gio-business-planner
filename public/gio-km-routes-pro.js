@@ -18,7 +18,7 @@ async function calc(){
 function use(retour){
  if(!last)return alert('Bereken eerst de route.');
  const km=retour?last.returnKm:last.km,begin=Number($('ritBegin')?.value)||0;
- if(!begin)return alert('Vul eerst de beginstand in.');
+ if(!$('ritBegin')?.value||begin<0)return alert('Vul eerst de beginstand in.');
  $('ritEind').value=(begin+km).toFixed(1);
  $('ritAfwijking').value=`Google Maps indicatie: ${fmt(km)} km ${retour?'retour':'enkele reis'}`;
  alert(`Indicatie ${fmt(km)} km ingevuld. Controleer bij KM UIT altijd de echte kilometerstand.`);

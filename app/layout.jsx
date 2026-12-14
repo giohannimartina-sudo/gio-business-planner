@@ -1,10 +1,11 @@
 import './globals.css';
 
+export const viewport = {themeColor: '#07111f'};
+
 export const metadata = {
   title: 'GIO Business Planner',
   description: 'GIO Business Planner app',
   manifest: '/manifest.webmanifest',
-  themeColor: '#07111f',
   icons: {
     icon: '/favicon.png',
     apple: '/icon-180.png'

@@ -38,7 +38,7 @@ function downloadMaster(){
 }
 async function cloud(){
   try{
-    const r=await fetch('/api/gio-sync?device_key=gio-master',{cache:'no-store'});
+    const r=await gioCloudRequest();
     const j=await r.json();
     return {ok:r.ok,row:j.row||null,error:j.error||''}
   }catch(e){return {ok:false,row:null,error:e.message}}

@@ -634,7 +634,7 @@ html[data-gio-theme="dark"] body{background:#080a0f!important;color:#f9fafb!impo
   </div>
   <button class="btn" onclick="gioRenderInvoice()">🔄 Factuur vernieuwen</button>
  </div>
- <div id="gioInvoiceSummary"></div>
+ <div id="gioProjectInvoiceSummary"></div>
  <div id="gioInvoicePreview"></div>
  <div class="card"><h2>Factuurhistorie</h2><table><thead><tr><th>Factuur</th><th>Project</th><th>Datum</th><th>Status</th><th>Totaal</th><th>Open</th></tr></thead><tbody id="gioFactuurHistorie"></tbody></table></div>
 </section>
@@ -729,14 +729,19 @@ function gioCompactData(source){
  clean(copy);return copy;
 }
 function save(){
- localStorage.setItem('gioPlannerLastUpdate',String(Date.now()));
+ // load() gebruikt deze sleutel als eerste. Bewaar ook grote bijlagen in de primaire kopie.
  try{
-  let compact=gioCompactData(data);
-  localStorage.setItem('gioTestBetaald',JSON.stringify(compact));
-  localStorage.setItem('gioBusinessPlannerData',JSON.stringify(compact));
+  localStorage.setItem('gioTestBetaald',JSON.stringify(data));
  }catch(e){
-  console.warn('Lokale cache was vol; alleen minimale cache bewaard',e);
-  try{localStorage.setItem('gioBusinessPlannerData',JSON.stringify({versie:data.versie||'2.0',laatsteUpdate:Date.now()}))}catch(_){}
+  const msg='Lokale opslag mislukt. Houd deze pagina open, maak een back-up en controleer de vrije opslagruimte.';
+  alert(msg);
+  throw new Error(msg,{cause:e});
+ }
+ try{
+  localStorage.setItem('gioPlannerLastUpdate',String(Date.now()));
+  localStorage.setItem('gioBusinessPlannerData',JSON.stringify(gioCompactData(data)));
+ }catch(e){
+  console.warn('Primaire gegevens bewaard, extra lokale kopie niet bijgewerkt.',e);
  }
  gioSaveIndexedDB();
 }
@@ -772,7 +777,7 @@ function statusClass(s){s=(s||'Wacht').toLowerCase();if(s.includes('onderweg'))r
 function setStatus(i,s){data.planning[i].status=s;data.planning[i].statusSinds=new Date().toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'});save();render()}
 function ensureProject(naam,klant){naam=(naam||'').trim();if(!naam)return;if(!data.projecten.some(p=>p.naam===naam))data.projecten.push({projectNr:nextProjectNumber(),naam,klant:klant||'',status:'In uitvoering',start:today(),notitie:'Automatisch aangemaakt'})}
 function addProject(){let naam=projNaam.value.trim();if(!naam){alert('Vul projectnaam in');return}data.projecten.push({projectNr:nextProjectNumber(),naam,klant:projKlant.value,status:projStatus.value,start:projStart.value,notitie:projNotitie.value,pdf:projectPdfData,pdfNaam:projectPdfName}); projectPdfData='';projectPdfName=''; if(document.getElementById('projPdf'))projPdf.value=''; if(document.getElementById('projPdfNaam'))projPdfNaam.innerText='';projNaam.value=projKlant.value=projNotitie.value='';save();render()}
-function projectTotals(naam){let uren=data.uren.filter(x=>(x.project||'')===naam),mat=data.materiaal.filter(x=>(x.project||'')===naam);let urenSom=uren.reduce((s,x)=>s+(+x.uren||0),0),arbeid=uren.reduce((s,x)=>s+(+x.bedrag||0),0),materiaal=mat.reduce((s,x)=>s+(+x.bedrag||0),0);return{urenSom,arbeid,materiaal,totaal:arbeid+materiaal,uren,mat}}
+function projectTotals(naam){let uren=data.uren.filter(x=>(x.project||'')===naam),mat=data.materiaal.filter(x=>(x.project||'')===naam);let urenSom=uren.reduce((s,x)=>s+(+x.uren||0),0),arbeid=uren.reduce((s,x)=>s+gioAmountHour(x,data.uurloon),0),materiaal=mat.filter(x=>x.doorberekenen!==false).reduce((s,x)=>s+gioAmountMat(x),0);return{urenSom,arbeid,materiaal,totaal:arbeid+materiaal,uren,mat}}
 function setProjectStatus(i,status){
  if(!data.projecten || !data.projecten[i])return;
  data.projecten[i].status=status;
@@ -1134,33 +1139,21 @@ async function refreshCloudSession(){
 }
 async function validCloudSession(){let s=loadCloudSession();if(!s)return null;let expires=(s.expires_at||0)*1000;if(expires&&Date.now()>expires-60000)s=await refreshCloudSession();return s}
 
-function gioCloudRevisionKey(s,c){return 'gioCloudRevision:'+c.url+':'+s.user.id}
-let gioSyncBase=null,gioSyncBusy=false,gioSyncConflict=false;
-function gioSyncSnapshot(){return JSON.stringify(data)}
+async function gioCloudRequest(method='GET',body){
+ const session=await validCloudSession();
+ if(!session?.access_token)throw Error('Log eerst in bij Cloud.');
+ const options={method,cache:'no-store',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'}};
+ if(body)options.body=JSON.stringify(body);
+ return fetch('/api/gio-sync',options);
+}
 async function gioSyncRun(mode){
- if(gioSyncBusy)return false;
- gioSyncBusy=true;
- try{
- let s=await validCloudSession();if(!s&&mode!=='auto'){await cloudLogin();s=await validCloudSession()}if(!s)return false;
- let c=await cloudConfig();if(!s.config||s.config.url!==c.url)throw Error('Cloudverbinding gewijzigd; log opnieuw in');
- let key=gioCloudRevisionKey(s,c),url=c.url+'/rest/v1/planner_data?user_id=eq.'+encodeURIComponent(s.user.id),headers={apikey:c.anonKey,Authorization:'Bearer '+s.access_token},before=gioSyncSnapshot();
- let r=await fetch(url+'&select=data,updated_at',{headers,cache:'no-store'});if(!r.ok)throw Error(await r.text());let rows=await r.json();if(rows.length!==1)throw Error('Geen unieke cloudadministratie gevonden');let remote=rows[0],rev=sessionStorage.getItem(key),dirty=gioSyncBase!==null&&before!==gioSyncBase;
- if(gioSyncSnapshot()!==before)return;
- if(mode==='pull'){
- if((gioSyncBase===null||dirty)&&before!==JSON.stringify(remote.data)&&!confirm('Lokale gegevens kunnen afwijken. Maak eerst een backup. Cloudgegevens nu ophalen?'))return;
- }else if(gioSyncBase===null){cloudStatusMsg('Maak een lokale backup en haal eerst cloudgegevens op');return}
- else if(remote.updated_at!==rev&&dirty){gioSyncConflict=true;cloudStatusMsg('Conflict: lokale en cloudgegevens gewijzigd. Maak een backup; niets overschreven.');return}
- else if(dirty){
- if(gioSyncConflict)return;
- let p=await fetch(url+'&updated_at=eq.'+encodeURIComponent(rev),{method:'PATCH',headers:{...headers,'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify({data:JSON.parse(before),updated_at:new Date().toISOString()})});if(!p.ok)throw Error(await p.text());let out=await p.json();if(out.length!==1){gioSyncConflict=true;cloudStatusMsg('Conflict: niets overschreven');return}sessionStorage.setItem(key,out[0].updated_at);gioSyncBase=before;cloudStatusMsg('gesynchroniseerd '+new Date().toLocaleTimeString('nl-NL'));return true;
- }else if(remote.updated_at===rev)return true;
- if(gioSyncSnapshot()!==before)return;
- data=remote.data;['planning','uren','materiaal','leveranciers','materialen','vrijedagen','projecten','uitgaven','klanten','klantBetalingen','werkboek','voorraad','medewerkers','kmRegistraties','kmLocaties','offertes','facturen','notities'].forEach(k=>{if(!Array.isArray(data[k]))data[k]=[]});save();render();gioSyncBase=gioSyncSnapshot();sessionStorage.setItem(key,remote.updated_at);gioSyncConflict=false;cloudStatusMsg('gesynchroniseerd — '+data.uren.length+' urenregistraties');return true;
- }catch(e){cloudStatusMsg('Synchronisatie: '+e.message)}finally{gioSyncBusy=false}
+ if(!window.gioCloudSyncNow){cloudStatusMsg('Cloud Sync wordt geladen.');return false}
+ if(mode==='push')return gioCloudPush();
+ if(mode==='pull')return gioCloudPull();
+ return gioCloudSyncNow();
 }
 async function cloudPush(){return gioSyncRun('push')}
 async function cloudPull(){return gioSyncRun('pull')}
-setInterval(()=>{if(gioSyncBase!==null&&!gioSyncConflict&&navigator.onLine)gioSyncRun('auto')},15000);
 async function gioRefreshCloud(){let b=document.getElementById('gioRefreshButton');if(!b||b.disabled)return;b.disabled=true;b.textContent='⏳ Laden...';b.style.background='#b7791f';try{let ok=await gioSyncRun('auto');b.textContent=ok?'✓ Vernieuwd':'⚠ Niet vernieuwd';b.style.background=ok?'#15803d':'#b91c1c';if(ok)b.title='Laatste succesvolle synchronisatie: '+new Date().toLocaleString('nl-NL');else b.title='Controleer Cloud-status; bij eerste gebruik eerst backup en cloudgegevens ophalen';}finally{b.disabled=false}}
 function downloadBackup(){let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='GIO_Business_Planner_PRO_Backup_'+today()+'.json';a.click();URL.revokeObjectURL(a.href)}
 const gioOldShow=show;show=function(id,btn){gioOldShow(id,btn||document.querySelector(`nav button[onclick*="${id}"]`)||document.querySelector('nav button'));if(id==='projectkaartpro')renderProjectkaartPro();if(id==='betalingen')renderBetalingen();if(id==='cloud')renderCloud()}
@@ -1174,14 +1167,14 @@ if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.se
 function gioNum(v){if(typeof v==='number'&&isFinite(v))return Math.abs(v)>1000000?0:v;let s=String(v??'').trim().replace(/[€\s]/g,'').replace(/[^\d,.\-]/g,'');if(!s)return 0;if(s.includes(','))s=s.replace(/\./g,'').replace(',','.');else if((s.match(/\./g)||[]).length>1)s=s.replace(/\./g,'');let n=Number(s);return(!isFinite(n)||Math.abs(n)>1000000)?0:n}
 function gioEsc(v){return String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]))}
 function gioHours(x){let h=gioNum(x.uren??x.hours??x.totaalUren);if(h>0&&h<1000)return h;let st=x.start||'',en=x.einde||x.eind||'';if(/^\d{1,2}:\d{2}$/.test(st)&&/^\d{1,2}:\d{2}$/.test(en)){let [sh,sm]=st.split(':').map(Number),[eh,em]=en.split(':').map(Number);let m=(eh*60+em)-(sh*60+sm);if(m<0)m+=1440;return m/60}return 0}
-function gioAmountHour(x,tarief){let a=gioNum(x.bedrag??x.amount??x.totaal);return a>0?a:gioHours(x)*(gioNum(tarief)||35)}
+function gioAmountHour(x,tarief){let a=gioNum(x.bedrag??x.amount??x.totaal);return (x.bedrag??x.amount??x.totaal)!=null?a:gioHours(x)*(gioNum(x.tarief)||gioNum(tarief)||35)}
 function gioAmountMat(x){return gioNum(x.bedrag??x.amount??x.totaal??x.prijs)}
 function gioAmountPay(x){return gioNum(x.bedrag??x.amount??x.totaal)}
 function gioEnsureV2(){if(!data.offertes)data.offertes=[];if(!data.facturen)data.facturen=[];if(!data.kmRegistraties)data.kmRegistraties=[];if(!data.kmLocaties)data.kmLocaties=[];(data.projecten||[]).forEach(p=>{if(p.archived===undefined)p.archived=false})}
 function gioProjectNames(){let a=[];(data.projecten||[]).forEach(p=>{if(p.naam&&!a.includes(p.naam))a.push(p.naam)});(data.uren||[]).forEach(x=>{if(x.project&&!a.includes(x.project))a.push(x.project)});(data.materiaal||[]).forEach(x=>{if(x.project&&!a.includes(x.project))a.push(x.project)});return a}
 function gioClient(project){let p=(data.projecten||[]).find(x=>x.naam===project)||{},n=p.klant||((data.uren||[]).find(u=>u.project===project)||{}).klant||'',k=(data.klanten||[]).find(x=>x.naam===n)||{};return{naam:n||k.naam||'',data:k}}
-function gioRows(project){return{u:(data.uren||[]).filter(x=>x.project===project),m:(data.materiaal||[]).filter(x=>x.project===project),pay:(data.klantBetalingen||[]).filter(x=>x.project===project),uit:(data.uitgaven||[]).filter(x=>x.project===project&&x.doorberekenen===true)}}
-function gioInvoiceTotals(project){let tar=gioNum(document.getElementById('gioInvTarief')?.value)||35,btwp=gioNum(document.getElementById('gioInvBtwPct')?.value)||0,r=gioRows(project),uren=r.u.reduce((s,x)=>s+gioHours(x),0),arbeid=r.u.reduce((s,x)=>s+gioAmountHour(x,tar),0),mat=r.m.reduce((s,x)=>s+gioAmountMat(x),0),uit=r.uit.reduce((s,x)=>s+gioNum(x.bedrag),0),paid=r.pay.reduce((s,x)=>s+gioAmountPay(x),0),sub=arbeid+mat+(document.getElementById('gioInvShowUitgaven')?.checked?uit:0),btw=btwp>0?sub*(btwp/100):0,total=sub+btw;return{uren,arbeid,mat,uit,paid,sub,btw,total,open:total-paid}}
+function gioRows(project){return{u:(data.uren||[]).filter(x=>x.project===project),m:(data.materiaal||[]).filter(x=>x.project===project&&x.doorberekenen!==false),pay:(data.klantBetalingen||[]).filter(x=>x.project===project),uit:(data.uitgaven||[]).filter(x=>x.project===project&&x.doorberekenen===true)}}
+function gioInvoiceTotals(project){let tar=gioNum(document.getElementById('gioInvTarief')?.value)||35,btwp=gioNum(document.getElementById('gioInvBtwPct')?.value)||0,r=gioRows(project),uren=r.u.reduce((s,x)=>s+gioHours(x),0),arbeid=r.u.reduce((s,x)=>s+gioAmountHour(x,tar),0),mat=r.m.reduce((s,x)=>s+gioAmountMat(x),0),uit=r.uit.reduce((s,x)=>s+gioNum(x.bedrag),0),paid=r.pay.reduce((s,x)=>s+gioAmountPay(x),0),km=gioKmChargeTotal(project,gioClient(project).naam),sub=gioMoneyRound(arbeid+mat+km+(document.getElementById('gioInvShowUitgaven')?.checked?uit:0)),btw=btwp>0?gioMoneyRound(sub*btwp/100):0,total=gioMoneyRound(sub+btw);return{uren,arbeid,mat,uit,km,paid,sub,btw,total,open:gioMoneyRound(total-paid)}}
 function gioFillProjectSelects(){let opts=gioProjectNames().map(p=>`<option value="${gioEsc(p)}">${gioEsc(p)}</option>`).join('');['gioInvProject'].forEach(id=>{let el=document.getElementById(id);if(el){let v=el.value;el.innerHTML=opts;if(v)el.value=v}})}
 let gioAgendaSelected=null;
 function gioAgendaISO(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
@@ -1200,16 +1193,15 @@ function renderGioDashboardAgenda(){
  html+='<p><span style="color:#16a34a">● Gewerkt</span> · <span style="color:#2563eb">● Planning</span> · <span style="color:#d97706">● Afspraak</span> · <span style="color:#dc2626">● Vrij</span></p><div class="card"><h3>'+gioEsc(d.toLocaleDateString('nl-NL',{weekday:'long',day:'numeric',month:'long'}))+'</h3>'+ (ev.length?ev.map(e=>'<div style="border-left:4px solid '+e.color+';padding:8px;margin:6px 0"><b>'+gioEsc(e.label+' · '+(e.x.klant||e.x.project||e.x.titel||e.x.notitie||''))+'</b><br>'+gioEsc([e.x.project,e.x.start||e.x.tijd,e.x.einde].filter(Boolean).join(' · '))+'</div>').join(''):'Geen registraties')+'<div class="gioAgendaStats">'+[['Gewerkte uren',hours.toFixed(2)+' uur'],['Arbeidskosten',euro(amount)],['Ingeklokt',ev.filter(e=>e.label==='Gewerkt').map(e=>e.x.start).filter(Boolean).join(' / ')||'—'],['Uitgeklokt',ev.filter(e=>e.label==='Gewerkt').map(e=>e.x.einde).filter(Boolean).join(' / ')||'—']].map(([label,value])=>'<div><small>'+label+'</small><b>'+gioEsc(value)+'</b></div>').join('')+'</div></div></div>';box.innerHTML=html;
 }
 function gioInvoiceSetDue(){if(!document.getElementById('gioInvDate')||!document.getElementById('gioInvDue'))return;let d=new Date(gioInvDate.value||today());d.setDate(d.getDate()+(+gioInvPayDays.value||14));gioInvDue.value=d.toISOString().slice(0,10)}
-function gioRenderInvoice(){gioFillProjectSelects();gioFillKmSelects();gioRenderKm();if(document.getElementById('gioInvDate')&&!gioInvDate.value)gioInvDate.value=today();if(document.getElementById('gioInvDue')&&!gioInvDue.value)gioInvoiceSetDue();let p=gioInvProject?.value||gioProjectNames()[0]||'',r=gioRows(p),t=gioInvoiceTotals(p),cl=gioClient(p),pr=(data.projecten||[]).find(x=>x.naam===p)||{};let su=gioInvShowUren?.checked,st=gioInvShowTijden?.checked,sm=gioInvShowMateriaal?.checked,sb=gioInvShowBon?.checked,sp=gioInvShowBetalingen?.checked;if(gioInvoiceSummary)gioInvoiceSummary.innerHTML=`<div class="gioV2Summary"><div><small>Uren</small><br><b>${t.uren.toFixed(2)}</b></div><div><small>Arbeid</small><br><b>${euro(t.arbeid)}</b></div><div><small>Materiaal</small><br><b>${euro(t.mat)}</b></div><div><small>Betaald</small><br><b>${euro(t.paid)}</b></div><div><small>Open</small><br><b>${euro(t.open)}</b></div></div>`;let lines=[];if(su&&r.u.length){lines.push(`<tr><td>Arbeid</td><td>${t.uren.toFixed(2).replace('.',',')}</td><td>uur</td><td>${euro(gioInvTarief.value||35)}</td><td>${(+gioInvBtwPct.value||0).toFixed(0)}%</td><td>${euro(t.arbeid)}</td></tr>`)}if(sm&&r.m.length){lines.push(`<tr><td>Materiaal</td><td>1,00</td><td>st</td><td>${euro(t.mat)}</td><td>${(+gioInvBtwPct.value||0).toFixed(0)}%</td><td>${euro(t.mat)}</td></tr>`)}if(gioInvShowUitgaven.checked&&t.uit){lines.push(`<tr><td>Uitgaven</td><td>1,00</td><td>st</td><td>${euro(t.uit)}</td><td>${(+gioInvBtwPct.value||0).toFixed(0)}%</td><td>${euro(t.uit)}</td></tr>`)}for(let i=lines.length;i<7;i++)lines.push('<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td></tr>');let detailRows='';
+function gioRenderInvoice(){gioFillProjectSelects();gioFillKmSelects();gioRenderKm();if(document.getElementById('gioInvDate')&&!gioInvDate.value)gioInvDate.value=today();if(document.getElementById('gioInvDue')&&!gioInvDue.value)gioInvoiceSetDue();let p=gioInvProject?.value||gioProjectNames()[0]||'',r=gioRows(p),t=gioInvoiceTotals(p),cl=gioClient(p),pr=(data.projecten||[]).find(x=>x.naam===p)||{};let su=gioInvShowUren?.checked,st=gioInvShowTijden?.checked,sm=gioInvShowMateriaal?.checked,sb=gioInvShowBon?.checked,sp=gioInvShowBetalingen?.checked;if(gioProjectInvoiceSummary)gioProjectInvoiceSummary.innerHTML=`<div class="gioV2Summary"><div><small>Uren</small><br><b>${t.uren.toFixed(2)}</b></div><div><small>Arbeid</small><br><b>${euro(t.arbeid)}</b></div><div><small>Materiaal</small><br><b>${euro(t.mat)}</b></div><div><small>Betaald</small><br><b>${euro(t.paid)}</b></div><div><small>Open</small><br><b>${euro(t.open)}</b></div></div>`;let lines=[];if(su&&r.u.length){lines.push(`<tr><td>Arbeid</td><td>${t.uren.toFixed(2).replace('.',',')}</td><td>uur</td><td>${euro(gioInvTarief.value||35)}</td><td>${(+gioInvBtwPct.value||0).toFixed(0)}%</td><td>${euro(t.arbeid)}</td></tr>`)}if(sm&&r.m.length){lines.push(`<tr><td>Materiaal</td><td>1,00</td><td>st</td><td>${euro(t.mat)}</td><td>${(+gioInvBtwPct.value||0).toFixed(0)}%</td><td>${euro(t.mat)}</td></tr>`)}if(gioInvShowUitgaven.checked&&t.uit){lines.push(`<tr><td>Uitgaven</td><td>1,00</td><td>st</td><td>${euro(t.uit)}</td><td>${(+gioInvBtwPct.value||0).toFixed(0)}%</td><td>${euro(t.uit)}</td></tr>`)}if(t.km)lines.push(`<tr><td>KM-vergoeding</td><td>1,00</td><td>post</td><td>${euro(t.km)}</td><td>${+gioInvBtwPct.value||0}%</td><td>${euro(t.km)}</td></tr>`);for(let i=lines.length;i<7;i++)lines.push('<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td></tr>');let detailRows='';
 let kmFactuurRows=gioKmForCustomerOrProject(p,cl.naam);
-let kmDoorberekend=gioKmChargeTotal(p,cl.naam);
+
 if(kmFactuurRows.length){
- detailRows+=`<h3>KM-vergoeding (doorberekend)</h3><table class="gioInvoiceTable"><thead><tr><th>Datum</th><th>Van</th><th>Naar</th><th>KM</th><th>Tarief</th><th>Bedrag</th></tr></thead><tbody>${kmFactuurRows.map(x=>`<tr><td>${formatDateNL(x.datum)}</td><td>${gioEsc(x.van||'')}</td><td>${gioEsc(x.naar||'')}</td><td>${Number(x.km||0).toFixed(1)} km</td><td>${euro(x.tarief||0)}</td><td>${euro(x.bedrag||((+x.km||0)*(+x.tarief||0)))}</td></tr>`).join('')}</tbody></table>`;
+ detailRows+=`<h3>KM-vergoeding (doorberekend)</h3><table class="gioInvoiceTable"><thead><tr><th>Datum</th><th>Van</th><th>Naar</th><th>KM</th><th>Tarief</th><th>Bedrag</th></tr></thead><tbody>${kmFactuurRows.map(x=>`<tr><td>${formatDateNL(x.datum)}</td><td>${gioEsc(x.van||'')}</td><td>${gioEsc(x.naar||'')}</td><td>${Number(x.km||0).toFixed(1)} km</td><td>${euro(x.tarief||0)}</td><td>${euro(x.bedrag)}</td></tr>`).join('')}</tbody></table>`;
 }if(su){detailRows+=`<h3>Uren specificatie</h3><table class="gioInvoiceTable"><thead><tr><th>Datum</th><th>Klant</th>${st?'<th>Start</th><th>Einde</th>':''}<th>Uren</th><th>Bedrag</th></tr></thead><tbody>${r.u.map(x=>`<tr><td>${formatDateNL(x.datum)}</td><td>${gioEsc(x.klant||cl.naam)}</td>${st?`<td>${gioEsc(x.start||'')}</td><td>${gioEsc(x.einde||x.eind||'')}</td>`:''}<td>${gioHours(x).toFixed(2)}</td><td>${euro(gioAmountHour(x,gioInvTarief.value))}</td></tr>`).join('')||'<tr><td colspan="6">Geen uren.</td></tr>'}</tbody></table>`}if(sm){detailRows+=`<h3>Materiaal specificatie</h3><table class="gioInvoiceTable"><thead><tr><th>Datum</th><th>Leverancier</th><th>Materiaal</th>${sb?'<th>Bon</th>':''}<th>Bedrag</th></tr></thead><tbody>${r.m.map(x=>`<tr><td>${formatDateNL(x.datum)}</td><td>${gioEsc(x.lev||x.leverancier||'')}</td><td>${gioEsc(x.oms||x.materiaal||x.omschrijving||'')}</td>${sb?`<td>${gioEsc(x.bon||x.bonnummer||'')}</td>`:''}<td>${euro(gioAmountMat(x))}</td></tr>`).join('')||'<tr><td colspan="5">Geen materiaal.</td></tr>'}</tbody></table>`}let invoiceDate=gioInvDate?.value||today(),due=gioInvDue?.value||'',inv=gioInvNumber.value||'F2026-001';gioInvoicePreview.innerHTML=`<div class="gioInvTopActions"><button class="pdf" onclick="gioPrintInvoice()">PDF</button><button class="print" onclick="gioPrintInvoice()">Print</button><button class="save" onclick="gioSaveInvoiceRecord()">Opslaan</button></div><div class="gioInvoiceExportShell"><div class="gioInvoiceExportPanel"><h3>Export opties</h3><button class="exportBigBtn exportPdf" onclick="gioPrintInvoice()">📄 Exporteren als PDF</button><button class="exportBigBtn exportPrint" onclick="gioPrintInvoice()">🖨 Printen</button><button class="exportBigBtn exportExcel" onclick="gioExportInvoiceCSV()">📊 Exporteren als Excel</button><button class="exportBigBtn exportMail" onclick="gioEmailInvoice()">✉️ E-mail versturen</button><button class="exportBigBtn exportComputer" onclick="gioDownloadInvoiceHTML()">⬇️ Opslaan op computer</button><h3>Opslaan in historie</h3><button class="exportBigBtn exportSave" onclick="gioSaveInvoiceRecord()">💾 Opslaan in factuurhistorie</button><hr><p><b>Factuurnummer</b><br>${gioEsc(inv)}</p><p><b>Project</b><br>${gioEsc(p)}</p><p><b>Vervaldatum</b><br>${formatDateNL(due)}</p></div><div class="gioInvoicePaper" id="gioInvoicePrintable"><div class="gioInvoiceTop"><div><img src="/gio-factuur-logo.png" class="gioInvoiceFactuurLogo" onerror="this.style.display='none'"><br><b>GIO Klus Baas</b><br>info@gioklusbaas.nl<br>06 12345678<br>Brouwerij 25<br>3641 LN Mijdrecht<br>Nederland<br>KVK: 12345678<br>BTW: NL123456789B01</div><div class="gioInvoiceMeta"><b>Factuurnummer:</b> ${gioEsc(inv)}<br><b>Project:</b> ${gioEsc(p)}<br><b>Projectnummer:</b> ${gioEsc(pr.projectNr||'')}<br><b>Datum:</b> ${formatDateNL(invoiceDate)}<br><b>Vervaldatum:</b> ${formatDateNL(due)}<br><br><b>Bankgegevens</b><br>NL12 RABO 0123 4567 89<br>t.n.v. GIO Klus Baas</div></div><div class="gioInvoiceBoxGrid"><div class="gioInvoiceInfoBox"><h3>Factuur aan</h3><b>${gioEsc(cl.naam)}</b><br>${gioEsc(cl.data.adres||'')}<br>${gioEsc(cl.data.postcode||'')} ${gioEsc(cl.data.plaats||'')}<br>${gioEsc(cl.data.email||'')}</div><div class="gioInvoiceInfoBox"><h3>Omschrijving</h3>${gioEsc(gioInvIntro.value).replace(/\n/g,'<br>')}</div></div><table class="gioInvoiceTable"><thead><tr><th>Omschrijving</th><th>Aantal</th><th>Eenheid</th><th>Prijs p/st</th><th>BTW</th><th>Totaal</th></tr></thead><tbody>${lines.join('')}</tbody></table>${detailRows}<div class="gioInvoiceTotal"><div class="line"><span>Subtotaal (excl. BTW)</span><b>${euro(t.sub)}</b></div><div class="line"><span>BTW ${(+gioInvBtwPct.value||0).toFixed(0)}%</span><b>${euro(t.btw)}</b></div>${sp?`<div class="line"><span>Reeds betaald</span><b>-${euro(t.paid)}</b></div>`:''}<div class="grand"><span>Totaal te voldoen</span><b>${euro(t.open)}</b></div></div><div class="gioInvoiceTerms"><b>Betalingsvoorwaarden:</b><br>Betaling binnen ${gioInvPayDays.value||14} dagen na factuurdatum<br>o.v.v. factuurnummer ${gioEsc(inv)}</div><div class="gioInvoiceThanks">Bedankt voor uw vertrouwen in GIO Klus Baas!</div><div class="gioInvoiceFooter"><span>📞 06 12345678</span><span>✉️ info@gioklusbaas.nl</span><span>🌐 www.gioklusbaas.nl</span></div></div></div>`;renderGioFactuurHistorie()}
-function gioDownloadInvoiceHTML(){gioRenderInvoice();let el=document.getElementById('gioInvoicePrintable');let blob=new Blob(['<!doctype html><html><head><meta charset="utf-8"><title>Factuur</title></head><body>'+el.outerHTML+'
-</body></html>'],{type:'text/html'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(gioInvNumber.value||'factuur')+'.html';a.click();URL.revokeObjectURL(a.href)}
+function gioDownloadInvoiceHTML(){gioRenderInvoice();let el=document.getElementById('gioInvoicePrintable');let blob=new Blob(['<!doctype html><html><head><meta charset="utf-8"><title>Factuur</title></head><body>'+el.outerHTML+'</body></html>'],{type:'text/html'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(gioInvNumber.value||'factuur')+'.html';a.click();URL.revokeObjectURL(a.href)}
 function gioPrintInvoice(){gioRenderInvoice();window.print()}
-function gioExportInvoiceCSV(){let p=gioInvProject.value,r=gioRows(p),t=gioInvoiceTotals(p),rows=[['PROJECT FACTURATIE'],['Project',p],['Factuur',gioInvNumber.value],[],['Samenvatting'],['Uren',t.uren.toFixed(2)],['Arbeid',t.arbeid.toFixed(2)],['Materiaal',t.mat.toFixed(2)],['Betaald',t.paid.toFixed(2)],['Open',t.open.toFixed(2)],[],['Uren'],['Datum','Klant','Start','Einde','Uren','Bedrag']];r.u.forEach(x=>rows.push([formatDateNL(x.datum),x.klant||'',x.start||'',x.einde||x.eind||'',gioHours(x).toFixed(2),gioAmountHour(x,gioInvTarief.value).toFixed(2)]));rows.push([],['Materiaal'],['Datum','Leverancier','Materiaal','Bon','Bedrag']);r.m.forEach(x=>rows.push([formatDateNL(x.datum),x.lev||x.leverancier||'',x.oms||x.materiaal||x.omschrijving||'',x.bon||x.bonnummer||'',gioAmountMat(x).toFixed(2)]));downloadCSV(rows,'Factuur_'+(gioInvNumber.value||'nieuw')+'_'+p+'.csv')}
+function gioExportInvoiceCSV(){let p=gioInvProject.value,r=gioRows(p),t=gioInvoiceTotals(p),rows=[['PROJECT FACTURATIE'],['Project',p],['Factuur',gioInvNumber.value],[],['Samenvatting'],['Uren',t.uren.toFixed(2)],['Arbeid',t.arbeid.toFixed(2)],['Materiaal',t.mat.toFixed(2)],['KM-vergoeding',t.km.toFixed(2)],['Betaald',t.paid.toFixed(2)],['Open',t.open.toFixed(2)],[],['Uren'],['Datum','Klant','Start','Einde','Uren','Bedrag']];r.u.forEach(x=>rows.push([formatDateNL(x.datum),x.klant||'',x.start||'',x.einde||x.eind||'',gioHours(x).toFixed(2),gioAmountHour(x,gioInvTarief.value).toFixed(2)]));rows.push([],['Materiaal'],['Datum','Leverancier','Materiaal','Bon','Bedrag']);r.m.forEach(x=>rows.push([formatDateNL(x.datum),x.lev||x.leverancier||'',x.oms||x.materiaal||x.omschrijving||'',x.bon||x.bonnummer||'',gioAmountMat(x).toFixed(2)]));downloadCSV(rows,'Factuur_'+(gioInvNumber.value||'nieuw')+'_'+p+'.csv')}
 function gioEmailInvoice(){let p=gioInvProject.value,cl=gioClient(p),t=gioInvoiceTotals(p);location.href=`mailto:${cl.data.email||''}?subject=${encodeURIComponent('Factuur '+gioInvNumber.value+' - '+p)}&body=${encodeURIComponent('Beste '+cl.naam+',\n\nHierbij ontvang je de factuur voor project '+p+'.\nNog te betalen: '+euro(t.open)+'\n\nMet vriendelijke groet,\nGIO Klus Baas\ninfo@gioklusbaas.nl')}`}
 function gioSaveInvoiceRecord(){gioEnsureV2();let p=gioInvProject.value,t=gioInvoiceTotals(p);data.facturen.push({factuurnummer:gioInvNumber.value||'F'+new Date().getFullYear()+'-'+String((data.facturen||[]).length+1).padStart(3,'0'),project:p,datum:today(),status:'Concept',totaal:t.total,open:t.open});save();render();alert('Factuur opgeslagen in factuurhistorie. Gebruik daarnaast PDF / Opslaan op computer als je een bestand op je computer wilt bewaren.')}
 function renderGioFactuurHistorie(){let box=document.getElementById('gioFactuurHistorie');if(!box)return;box.innerHTML=(data.facturen||[]).map(f=>`<tr><td>${gioEsc(f.factuurnummer)}</td><td>${gioEsc(f.project)}</td><td>${formatDateNL(f.datum)}</td><td>${gioEsc(f.status||'Concept')}</td><td>${euro(f.totaal)}</td><td>${euro(f.open)}</td></tr>`).join('')}
@@ -1455,21 +1447,22 @@ function gioDeleteOffer(i){
 
 
 
-function gioKmForCustomerOrProject(projectName,customerName){
-  if(typeof gioEnsureKm==='function')gioEnsureKm();
-  if(!data.kmRegistraties)data.kmRegistraties=[];if(!data.kmLocaties)data.kmLocaties=[];
-  return data.kmRegistraties.filter(x=>{
-    const pm=projectName&&x.project&&String(x.project)===String(projectName);
-    const cm=customerName&&x.klant&&String(x.klant)===String(customerName);
-    return pm||cm;
-  });
+function gioMoneyRound(v){return Math.round((v+Number.EPSILON)*100)/100}
+function gioBillableTrips(){
+ const key=x=>JSON.stringify([x.klant||'',x.project||'',String(x.datum||x.date||'').slice(0,10)]);
+ const manual=data.kmRegistraties||[],days=new Set(manual.map(key));
+ return manual.concat((data.gioClientTrips||[]).filter(x=>!days.has(key(x))))
+   .map(x=>({...x,bedrag:gioMoneyRound(Number(x.bedrag??(x.km*x.tarief))||0)}));
 }
-function gioKmChargeTotal(projectName,customerName){
-  return gioKmForCustomerOrProject(projectName,customerName)
-    .reduce((s,x)=>s+(+x.bedrag||((+x.km||0)*(+x.tarief||0))),0);
+function gioKmForCustomerOrProject(project,klant){
+ return gioBillableTrips().filter(x=>{
+   if(project&&x.project)return x.project===project&&(!klant||!x.klant||x.klant===klant);
+   return klant&&x.klant===klant;
+ });
 }
-
-
+function gioKmChargeTotal(project,klant){
+ return gioMoneyRound(gioKmForCustomerOrProject(project,klant).reduce((s,x)=>s+x.bedrag,0));
+}
 
 function gioFillUitgaveSelects(){
   const klantSel=document.getElementById('uitKlant');
@@ -1605,10 +1598,10 @@ function gioClientProRender(){
  const name=names[Number(sel.value)];if(!name){box.textContent='Geen klant geselecteerd';return}
  const projects=new Set((data.projecten||[]).filter(p=>p.klant===name).map(p=>p.naam));
  const belongs=x=>x.klant?x.klant===name:projects.has(x.project);
- const hours=(data.uren||[]).filter(belongs),payments=(data.klantBetalingen||[]).filter(belongs),materials=(data.materiaal||[]).filter(belongs),expenses=(data.uitgaven||[]).filter(x=>x.doorberekenen===true&&belongs(x));
+ const hours=(data.uren||[]).filter(belongs),payments=(data.klantBetalingen||[]).filter(belongs),materials=(data.materiaal||[]).filter(x=>x.doorberekenen!==false&&belongs(x)),expenses=(data.uitgaven||[]).filter(x=>x.doorberekenen===true&&belongs(x));
  const sum=(arr,key)=>arr.reduce((a,x)=>a+(Number(x[key])||0),0),labor=sum(hours,'bedrag'),paid=sum(payments,'bedrag'),days=new Set(hours.filter(x=>Number(x.uren)>0&&x.datum&&x.einde).map(x=>x.datum)).size;
  const client=(data.klanten||[]).find(k=>k.naam===name),route=client?.gioRoute||{};
- const trips=(data.gioClientTrips||[]).filter(x=>x.klant===name),tripTotal=sum(trips,'bedrag');
+ const trips=gioKmForCustomerOrProject('',name),tripTotal=sum(trips,'bedrag');
  const total=tripTotal+labor+sum(materials,'bedrag')+sum(expenses,'bedrag'),open=total-paid;
  const tile=(label,value,color)=>'<div class="gioClientTile"><small>'+label+'</small><b style="color:'+color+'">'+value+'</b></div>';
  const line=(label,value,color='inherit')=>'<div class="gioClientLine"><span>'+label+'</span><b style="color:'+color+'">'+value+'</b></div>';
@@ -1620,7 +1613,7 @@ function gioClientSafeRender(){try{gioClientProRender()}catch(e){console.error('
 function gioClientInit(){gioClientSafeRender();const old=render;render=function(){try{return old.apply(this,arguments)}finally{gioClientSafeRender()}};const sel=document.getElementById('gioClientProSelect');if(sel){sel.addEventListener('focus',gioClientSafeRender);sel.addEventListener('change',gioClientSafeRender)}}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',gioClientInit);else gioClientInit();
 function gioSaveClientRoute(){const sel=document.getElementById('gioClientProSelect'),names=[...new Set((data.klanten||[]).map(k=>k.naam).filter(Boolean))],client=(data.klanten||[]).find(k=>k.naam===names[Number(sel.value)]);if(!client)return;const km=document.getElementById('gioRouteKm').value,rate=document.getElementById('gioRouteRate').value;if(km===''||rate===''||!Number.isFinite(+km)||!Number.isFinite(+rate)||+km<0||+rate<0){alert('Vul geldige afstand en tarief in');return}client.gioRoute={from:document.getElementById('gioRouteFrom').value.trim(),to:document.getElementById('gioRouteTo').value.trim(),km:+km,rate:+rate};save();gioClientProRender();alert('Route lokaal opgeslagen');}
-function gioRecordClientTrip(x){if(!x||!x.klant||!x.datum||!x.einde||!(Number(x.uren)>0))return;const k=(data.klanten||[]).find(k=>k.naam===x.klant),r=k?.gioRoute;if(!r||!Number.isFinite(r.km)||!Number.isFinite(r.rate)||r.km<0||r.rate<0)return;const legacy=(data.kmRegistraties||[]).some(t=>t.klant===x.klant&&String(t.datum||t.date||'').slice(0,10)===x.datum);if(legacy)return;data.gioClientTrips=data.gioClientTrips||[];if(data.gioClientTrips.some(t=>t.klant===x.klant&&t.datum===x.datum))return;data.gioClientTrips.push({klant:x.klant,project:x.project,datum:x.datum,km:r.km,tarief:r.rate,bedrag:Math.round(r.km*r.rate*100)/100,van:r.from,naar:r.to});}
+function gioRecordClientTrip(x){if(!x||!x.klant||!x.datum||!x.einde||!(Number(x.uren)>0))return;const k=(data.klanten||[]).find(k=>k.naam===x.klant),r=k?.gioRoute;if(!r||!Number.isFinite(r.km)||!Number.isFinite(r.rate)||r.km<0||r.rate<0)return;const legacy=(data.kmRegistraties||[]).some(t=>t.klant===x.klant&&(t.project||'')===(x.project||'')&&String(t.datum||t.date||'').slice(0,10)===x.datum);if(legacy)return;data.gioClientTrips=data.gioClientTrips||[];if(data.gioClientTrips.some(t=>t.klant===x.klant&&(t.project||'')===(x.project||'')&&t.datum===x.datum))return;data.gioClientTrips.push({klant:x.klant,project:x.project,datum:x.datum,km:r.km,tarief:r.rate,bedrag:Math.round(r.km*r.rate*100)/100,van:r.from,naar:r.to});}
 </script>
 
 <script>
@@ -1634,7 +1627,7 @@ if(period==='week'){a.setTime(now.getTime());a.setDate(a.getDate()-(a.getDay()+6
 if(period==='quarter'){a.setMonth(Math.floor(now.getMonth()/3)*3);b.setTime(a.getTime());b.setMonth(b.getMonth()+3)}
 if(period==='year'){a.setMonth(0);b.setTime(a.getTime());b.setFullYear(b.getFullYear()+1)}
 const lo=iso(a),hi=iso(b),all=k=>Array.isArray(data[k])?data[k]:[],within=x=>{const d=String(x.datum||x.date||'').slice(0,10);return d>=lo&&d<hi},rows=k=>all(k).filter(within),sum=xs=>xs.reduce((n,x)=>n+num(x.bedrag),0);
-const h=rows('uren'),m=rows('materiaal'),u=rows('uitgaven'),p=rows('klantBetalingen'),extra=u.filter(x=>x.doorberekenen===true),km=rows('kmRegistraties').concat(rows('gioClientTrips')),seen=new Set(),rides=km.filter(x=>{const k=[x.klant||x.project||'',x.datum||x.date||''].join('|');if(seen.has(k))return false;seen.add(k);return true}),rideSum=rides.reduce((n,x)=>n+num(x.bedrag??(num(x.km)*num(x.tarief))),0),rev=sum(h)+sum(m)+sum(extra)+rideSum,cost=sum(m)+sum(u),paid=sum(p),result=rev-cost;
+const h=rows('uren'),m=rows('materiaal'),u=rows('uitgaven'),p=rows('klantBetalingen'),extra=u.filter(x=>x.doorberekenen===true),rides=gioBillableTrips().filter(within),rideSum=sum(rides),rev=sum(h)+sum(m.filter(x=>x.doorberekenen!==false))+sum(extra)+rideSum,cost=sum(m)+sum(u),paid=sum(p),result=rev-cost;
 el('fpRange').textContent=lo+' t/m '+iso(new Date(b.getTime()-86400000));
 el('fpDash').setAttribute('aria-pressed',mode==='dash');el('fpSpec').setAttribute('aria-pressed',mode==='spec');root.querySelectorAll('[data-period]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.period===period));
 const tile=(n,v,c)=>'<div class="fptile"><small>'+esc(n)+'</small><b style="color:'+c+'">'+money(v)+'</b></div>',row=(n,v)=>'<div class="fprow"><span>'+esc(n)+'</span><b>'+money(v)+'</b></div>',panel=(n,body)=>'<div class="fppanel"><h3>'+esc(n)+'</h3>'+body+'</div>',bar=(n,v,c,max)=>row(n,v)+'<div class="fpbar"><i style="background:'+c+';width:'+Math.min(100,Math.max(0,v/Math.max(1,max)*100))+'%"></i></div>';
@@ -1642,7 +1635,7 @@ const warning='<p><small>Voorlopige registratieberekening: bedragen zoals ingevo
 const groups=new Map();u.forEach(x=>{const k=x.categorie||'Overig';groups.set(k,(groups.get(k)||0)+num(x.bedrag))});
 if(mode==='dash'){el('fpBody').innerHTML='<div class="fpgrid">'+tile('Opgebouwde omzet (voorlopig)',rev,'#f4c400')+tile('Ontvangen betalingen',paid,'#4ade80')+tile('Verschil omzet / betalingen',rev-paid,'#f87171')+tile('Geregistreerde kosten',cost,'#fb923c')+tile('Voorlopig resultaat',result,result>=0?'#4ade80':'#f87171')+'</div>'+panel('Financiële prestaties',bar('Omzet',rev,'#f4c400',Math.max(rev,cost,paid))+bar('Ontvangen',paid,'#22c55e',Math.max(rev,cost,paid))+bar('Kosten',cost,'#ef4444',Math.max(rev,cost,paid))+bar('Resultaat',result,'#60a5fa',Math.max(rev,cost,paid)))+panel('Verdeling bedrijfskosten',bar('Materialen',sum(m),'#60a5fa',cost)+[...groups].map(([k,v])=>bar(k,v,'#f4c400',cost)).join(''))+warning;return}
 const table=(name,xs)=>panel(name,'<div class="fptable"><table><thead><tr><th>Datum</th><th>Project / omschrijving</th><th>Bedrag</th></tr></thead><tbody>'+xs.map(x=>'<tr><td>'+esc(x.datum||x.date||'')+'</td><td>'+esc([x.project,x.omschrijving||x.oms||x.categorie].filter(Boolean).join(' — '))+'</td><td>'+money(x.bedrag??(num(x.km)*num(x.tarief)))+'</td></tr>').join('')+'</tbody></table></div>');
-el('fpBody').innerHTML=panel('Omzetspecificatie',row('Arbeid',sum(h))+row('Materiaal',sum(m))+row('Doorberekende uitgaven',sum(extra))+row('Ritvergoeding',rideSum)+row('Totaal',rev))+table('Urenregistratie',h)+table('Materialen',m)+table('Uitgaven',u)+table('Betalingen',p)+table('Ritten (voorlopige selectie)',rides)+panel('Financieel resultaat',row('Omzet',rev)+row('Kosten',cost)+row('Voorlopig resultaat',result))+warning;
+el('fpBody').innerHTML=panel('Omzetspecificatie',row('Arbeid',sum(h))+row('Materiaal',sum(m.filter(x=>x.doorberekenen!==false)))+row('Doorberekende uitgaven',sum(extra))+row('Ritvergoeding',rideSum)+row('Totaal',rev))+table('Urenregistratie',h)+table('Materialen',m)+table('Uitgaven',u)+table('Betalingen',p)+table('Ritten (voorlopige selectie)',rides)+panel('Financieel resultaat',row('Omzet',rev)+row('Kosten',cost)+row('Voorlopig resultaat',result))+warning;
 }
 function safe(){try{draw()}catch(e){el('fpBody').textContent='Financieel overzicht kon niet worden geladen: '+e.message}}
 el('fpDash').onclick=()=>{mode='dash';safe()};el('fpSpec').onclick=()=>{mode='spec';safe()};root.querySelectorAll('[data-period]').forEach(x=>x.onclick=()=>{period=x.dataset.period;safe()});el('fpPrint').onclick=()=>{document.body.classList.add('gioFinancePrint');try{window.print()}finally{document.body.classList.remove('gioFinancePrint')}};

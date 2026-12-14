@@ -3,12 +3,17 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const KEY='gio-master';
-const META='gioCloudSyncMetaV027';
+
+const META='gioAccountSyncMetaV1';
 const DEVICE='gioCloudDeviceV027';
 const SNAPSHOT='gioCloudLocalSnapshotV027';
 const QUEUE='gioCloudPendingV027';
-let busy=false, autoTimer=null;
+let busy=false, autoTimer=null, applying=false, edits=0;
+const owner=()=>loadCloudSession()?.user?.id;
+const revision=()=>meta().owner===owner()?meta().lastRemote:null;
+// Houd de versie van deze geopende administratie vast, ook wanneer een ander tabblad opslaat.
+let base=revision(),account=owner();
+function linked(){return account && account===owner() && base && base===revision()}
 
 function ensure(){
   if(!window.data)return false;
@@ -58,13 +63,15 @@ function safePayload(){
   return clone;
 }
 function replaceData(payload){
-  if(!payload||typeof payload!=='object')return false;
-  saveSnapshot('Automatisch vóór Van cloud');
+  if(!payload||!['klanten','projecten','uren'].every(k=>Array.isArray(payload[k])))throw Error('Onvolledige cloudgegevens.');
+  if(!saveSnapshot('Automatisch vóór Van cloud'))throw Error('Onvoldoende ruimte voor herstelkopie.');
   const before=JSON.parse(JSON.stringify(data));
   try{
     Object.keys(data).forEach(k=>delete data[k]);
     Object.assign(data,JSON.parse(JSON.stringify(payload)));
-    if(typeof window.save==='function')window.save();
+    applying=true;
+    try{window.save()}finally{applying=false}
+    clearTimeout(autoTimer);
     return true;
   }catch(e){
     Object.keys(data).forEach(k=>delete data[k]);
@@ -73,77 +80,62 @@ function replaceData(payload){
   }
 }
 function state(text,kind=''){
+  cloudStatusMsg(text);
   const e=$('gioCloudState');
   if(e){e.className='gioCloudState '+kind;e.textContent=text}
 }
 async function api(method,body){
-  const opts={method,headers:{'Content-Type':'application/json'},cache:'no-store'};
-  if(body)opts.body=JSON.stringify(body);
-  const url='/api/gio-sync?device_key='+encodeURIComponent(KEY);
-  const res=await fetch(url,opts);
-  let json={};try{json=await res.json()}catch(e){}
-  return {res,json};
+  const res=await gioCloudRequest(method,body);
+  const json=await res.json();
+  if(!res.ok)throw Error(json.error||'Cloudfout '+res.status);
+  if(json.user_id!==owner())throw Error('Cloudaccount gewijzigd.');
+  return json;
 }
-async function pull(silent=false){
-  if(busy)return false;busy=true;
+async function sync(mode,silent=false){
+  if(busy||silent&&!linked())return false;
+  busy=true;
+  const start=edits,user=owner();
   try{
-    if(!navigator.onLine){setPending(true);if(!silent)state('Offline: lokale gegevens blijven beschikbaar.','warn');return false}
-    if(!silent)state('Cloudgegevens ophalen…');
-    const {res,json}=await api('GET');
-    if(!res.ok){
-      if(json.configured===false)state('Cloud nog niet ingericht. Lokaal blijft alles werken.','warn');
-      else state('Cloud ophalen mislukt: '+(json.error||res.status),'bad');
-      return false;
+    if(!navigator.onLine)throw Error('Offline. Wijzigingen blijven lokaal bewaard.');
+    const {row}=await api('GET');
+    if(user!==owner()||start!==edits)throw Error('Lokale wijziging tijdens ophalen. Niets vervangen.');
+    const ts=row?.updated_at??null;
+    if(row&&!ts)throw Error('Cloudversie ontbreekt.');
+    const upload=mode==='force'||mode==='push'||(mode==='auto'&&(pending()||!row));
+    if(upload){
+      if(mode!=='force' && row && (!linked()||base!==ts)){
+        throw Error('Conflict. Maak een back-up en kies Van cloud of Forceer lokale versie.');
+      }
+      if(!row && (silent||!confirm('Huidige administratie als eerste versie opslaan bij '+loadCloudSession().email+'?')))return false;
+      const result=await api('POST',{payload:safePayload(),base_updated_at:ts});
+      if(!result.row?.updated_at)throw Error('Opslag niet bevestigd.');
+      account=user;base=result.row.updated_at;
+      setMeta({owner:user,lastRemote:base,lastPush:new Date().toISOString()});
+      setPending(edits!==start);
+      if(pending())schedule();
+      log('Gegevens naar cloud','ok');
+    }else{
+      if(!row)throw Error('Cloud is leeg.');
+      if(linked()&&ts===base&&!pending()){state('Cloudversie is actueel.','ok');return true}
+      if((!linked()||pending())&&(silent||!confirm('Lokale gegevens vervangen door de cloudversie? Er wordt een herstelkopie gemaakt.')))return false;
+      replaceData(row.payload);
+      account=user;base=ts;
+      setMeta({owner:user,lastRemote:base,lastPull:new Date().toISOString()});
+      setPending(false);
+      log('Cloudgegevens opgehaald','ok');
+      window.render?.();window.gioRitInit?.();
     }
-    const row=json.row;
-    if(!row){if(!silent)state('Cloud is leeg. Gebruik “Naar cloud” om de huidige data als eerste versie te plaatsen.','warn');return true}
-    const m=meta(),remoteTs=row.updated_at||'';
-    if(!silent && m.lastRemote===remoteTs){state('Cloud en dit apparaat zijn al gelijk.','ok');return true}
-    replaceData(row.payload||{});
-    setMeta({...m,lastRemote:remoteTs,lastPull:new Date().toISOString(),lastAction:'pull'});
-    setPending(false);
-    log('Cloudgegevens opgehaald','ok');
-    if(!silent)state('Cloudgegevens zijn opgehaald.','ok');
-    refresh();
+    state(pending()?'Nieuwe wijzigingen in wachtrij.':'Synchronisatie voltooid.','ok');
     return true;
-  }catch(e){
-    state('Cloudfout: '+e.message,'bad');return false;
-  }finally{busy=false}
+  }catch(e){state(e.message,'warn');return false}
+  finally{busy=false;refresh()}
 }
-async function push(force=false,silent=false){
-  if(busy)return false;busy=true;
-  try{
-    if(!navigator.onLine){setPending(true);if(!silent)state('Offline: wijzigingen staan klaar voor synchronisatie.','warn');return false}
-    if(!silent)state('Gegevens naar cloud sturen…');
-    const m=meta();
-    const {res,json}=await api('POST',{
-      device_key:KEY,
-      payload:safePayload(),
-      base_updated_at:m.lastRemote||null,
-      force,
-      updated_by:device().name+' ('+device().id+')'
-    });
-    if(res.status===409){
-      setPending(true);
-      state('Conflict: de cloud bevat nieuwere gegevens. Kies eerst “Van cloud”, of gebruik “Forceer lokale versie”.','warn');
-      log('Syncconflict gedetecteerd','warn');
-      return false;
-    }
-    if(!res.ok){
-      if(json.configured===false)state('Cloud nog niet ingericht. Lokaal blijft alles werken.','warn');
-      else state('Cloud opslaan mislukt: '+(json.error||res.status),'bad');
-      setPending(true);return false;
-    }
-    const ts=json.row?.updated_at||new Date().toISOString();
-    setMeta({...m,lastRemote:ts,lastPush:new Date().toISOString(),lastAction:'push'});
-    setPending(false);
-    log(force?'Lokale versie geforceerd naar cloud':'Lokale gegevens naar cloud','ok');
-    if(!silent)state('Synchronisatie voltooid.','ok');
-    refresh();
-    return true;
-  }catch(e){
-    setPending(true);state('Cloudfout: '+e.message,'bad');return false;
-  }finally{busy=false}
+function schedule(){
+  clearTimeout(autoTimer);
+  autoTimer=setTimeout(()=>{
+    if(!pending()||!navigator.onLine||!linked())return;
+    if(busy)schedule();else sync('auto',true);
+  },5000);
 }
 function refresh(){
   if(!$('gioCloudKpis'))return;
@@ -184,45 +176,24 @@ function inject(){
     nav.appendChild(b);
   }
 }
-window.gioCloudPull=()=>pull(false);
+window.gioCloudPull=()=>sync('pull');
 window.gioCloudRestore=()=>restoreSnapshot();
 window.gioCloudRenameDevice=()=>{const d=device();const n=prompt('Naam van dit apparaat:',d.name);if(n){d.name=String(n).trim().slice(0,60)||d.name;try{localStorage.setItem(DEVICE,JSON.stringify(d))}catch(e){}refresh();}};
-window.gioCloudPush=()=>push(false,false);
-window.gioCloudForcePush=()=>confirm('Alleen gebruiken als je zeker weet dat de lokale gegevens de juiste nieuwste versie zijn. Cloud overschrijven?')&&push(true,false);
-window.gioCloudSyncNow=async()=>{
-  if(pending())return push(false,false);
-  const m=meta();
-  const {res,json}=await api('GET');
-  if(!res.ok){
-    state(json.configured===false?'Cloud nog niet ingericht. Lokaal blijft alles werken.':'Cloudcontrole mislukt: '+(json.error||res.status),json.configured===false?'warn':'bad');
-    return;
-  }
-  if(!json.row)return push(false,false);
-  const remote=json.row.updated_at||'';
-  if(!m.lastRemote||new Date(remote)>new Date(m.lastRemote))return pull(false);
-  return push(false,false);
-}
+window.gioCloudPush=()=>sync('push');
+window.gioCloudForcePush=()=>confirm('Alleen gebruiken als je zeker weet dat de lokale gegevens de juiste nieuwste versie zijn. Cloud overschrijven?')&&sync('force');
+window.gioCloudSyncNow=()=>sync('auto');
 window.gioCloudInit=async()=>{
   ensure();refresh();
-  if(!navigator.onLine){state('Offline: lokale modus actief.','warn');return}
-  try{
-    const {res,json}=await api('GET');
-    if(!res.ok){
-      state(json.configured===false?'Cloud nog niet ingericht. Voer eerst de DEV 026 SQL uit in Supabase.':'Cloudstatus fout: '+(json.error||res.status),json.configured===false?'warn':'bad');
-    }else{
-      state(json.row?'Cloudverbinding actief.':'Cloudverbinding actief, maar er staat nog geen masterdata in cloud.','ok');
-    }
-  }catch(e){state('Cloudstatus fout: '+e.message,'bad')}
-  refresh();
-}
+  try{const {row}=await api('GET');state(row?'Cloudverbinding actief.':'Cloud is leeg.','ok')}
+  catch(e){state(e.message,'warn')}
+};
 function patchSave(){
   const old=window.save;
   if(typeof old!=='function'||old.__cloud026)return;
   window.save=function(){
     const result=old.apply(this,arguments);
-    setPending(true);
-    clearTimeout(autoTimer);
-    autoTimer=setTimeout(()=>{if(navigator.onLine)push(false,true)},5000);
+    if(applying)return result;
+    edits++;setPending(true);schedule();
     refresh();
     return result;
   };
@@ -239,12 +210,13 @@ function patchMenus(){
   };
 }
 function init(){
-  ensure();inject();patchSave();patchMenus();refresh();
-  window.addEventListener('online',()=>{state('Internet terug. Wachtrij wordt gesynchroniseerd…','ok');if(pending())setTimeout(()=>push(false,true),1000)});
+  ensure();inject();patchMenus();refresh();
+  window.addEventListener('online',()=>{state('Internet terug. Wachtrij wordt gesynchroniseerd…','ok');if(pending())schedule()});
   window.addEventListener('offline',()=>state('Offline: lokale modus actief. Wijzigingen blijven bewaard.','warn'));
-  setInterval(()=>{if(navigator.onLine&&!pending())pull(true)},120000);
+  setInterval(()=>{if(navigator.onLine)sync('auto',true)},15000);
   document.title='GIO Business Planner PRO — MOBILE DEV 027';
   try{localStorage.setItem('gioMobileBuild','MOBILE DEV 027')}catch(e){}
 }
+patchSave();
 document.readyState==='loading'?document.addEventListener('DOMContentLoaded',()=>setTimeout(init,2200)):setTimeout(init,2200);
 })();
