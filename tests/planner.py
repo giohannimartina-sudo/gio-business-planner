@@ -1,4 +1,5 @@
 """Run after npm run build. Requires Python Playwright, Chromium and Node."""
+from pathlib import Path
 import json, os, subprocess, time, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -49,6 +50,30 @@ def test(browser):
         f.evaluate("""()=>{cloudSession={access_token:'test1',user:{id:'test1'},email:'Test'};
           localStorage.setItem('gioCloudSession',JSON.stringify(cloudSession))}""")
         return p
+    # De extra stabiliteitscontrole wordt pas na enkele seconden geladen.
+    # Ook zonder dat script moet de factuur zelf overbetaling voorkomen.
+    early=browser.new_page(service_workers='block')
+    early.on('dialog',lambda d:d.accept())
+    early.route('**/gio-stability-live-ready-004.js*',lambda route:route.abort())
+    early.goto(url)
+    frame=early.frames[1]
+    frame.wait_for_function("document.getElementById('gioPaymentAmount')!==null")
+    assert frame.evaluate('''()=>{
+      data.facturen=[{id:'early',regels:[{aantal:1,prijs:100,btw:21}],historie:[]}];
+      gioOpenPayment('early');gioPaymentAmount.value=122;gioSavePayment();
+      return data.klantBetalingen.length===0
+    }'''), 'Te hoge factuurbetaling geaccepteerd bij vertraagd script'
+    early.close()
+    for width in [390,1440]:
+        screen=device(width)
+        checks=screen.frames[1].evaluate(Path(__file__).with_name('pro.js').read_text())
+        print(width,checks)
+        assert all(v is True for v in checks.values()),checks
+        screen.reload()
+        saved=screen.frames[1]
+        saved.wait_for_function("document.getElementById('gioCloudState')!==null")
+        assert saved.evaluate('[data.facturen.length,data.klantBetalingen.length,data.uren.length,data.voorraad.length]')==[1,2,1,1]
+        screen.close()
     a=device(390)
     b=device(1440)
     x=a.frames[1].evaluate

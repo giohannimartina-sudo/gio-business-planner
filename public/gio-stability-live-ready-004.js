@@ -25,30 +25,6 @@ function integrity(){
  data.ritten.forEach((x,i)=>{if(x.project&&!projects.has(x.project))issues.push(`Rit ${i+1}: project ontbreekt (${x.project})`)});
  return issues;
 }
-function invoiceTotal(inv){let n=0;(inv.regels||[]).forEach(l=>{const b=(+l.aantal||0)*(+l.prijs||0);n+=b+b*(+l.btw||0)/100});return n}
-function invoicePaid(id){return data.klantBetalingen.filter(p=>String(p.factuurId)===String(id)).reduce((s,p)=>s+(+p.bedrag||0),0)}
-
-function patchInvoicePayment(){
- const old=window.gioSavePayment;
- if(typeof old!=='function'||old.__stability004)return;
- window.gioSavePayment=function(){
-  ensure();
-  const id=$('gioPaymentInvoiceId')?.value,inv=data.facturen.find(x=>String(x.id)===String(id));
-  if(!inv)return old.apply(this,arguments);
-  const amount=Number($('gioPaymentAmount')?.value)||0,open=Math.max(0,invoiceTotal(inv)-invoicePaid(id));
-  if(amount<=0){alert('Vul een geldig bedrag in.');return}
-  if(amount>open+0.005){alert('Betaling is hoger dan het openstaande factuurbedrag ('+eur(open)+').');return}
-  const before=new Set(data.klantBetalingen.map(x=>String(x.id)));
-  const result=old.apply(this,arguments);
-  data.klantBetalingen.forEach(p=>{
-   if(!before.has(String(p.id))&&String(p.factuurId)===String(id)){
-    p.bron='factuur';p.soort=amount>=open-0.005?'Factuur volledig betaald':'Factuur deelbetaling';p.createdAt=p.createdAt||new Date().toISOString();
-   }
-  });
-  save?.();return result;
- };
- window.gioSavePayment.__stability004=true;
-}
 function projectDirectPaid(name){
  return data.klantBetalingen.filter(b=>(b.project||b.projectNaam)===name&&!b.factuurId).reduce((s,b)=>s+(+b.bedrag||0),0)
 }
@@ -75,8 +51,8 @@ window.gioIntegrityRun004=()=>{
  return issues;
 };
 function patch(){
- ensure();patchInvoicePayment();addPaymentWarning();addIntegrityPanel();
+ ensure();addPaymentWarning();addIntegrityPanel();
  try{localStorage.setItem('gioStabilityBuild','LIVE READY 004')}catch(e){}
 }
-let n=0;(function boot(){patch();if(++n<30)setTimeout(()=>{patchInvoicePayment();addPaymentWarning()},300)})();
+let n=0;(function boot(){patch();if(++n<30)setTimeout(()=>{addPaymentWarning()},300)})();
 })();
