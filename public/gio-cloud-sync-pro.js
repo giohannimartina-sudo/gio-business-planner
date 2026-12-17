@@ -91,6 +91,61 @@ async function api(method,body){
   if(json.user_id!==owner())throw Error('Cloudaccount gewijzigd.');
   return json;
 }
+// Supabase jsonb kan de sleutels in een andere volgorde teruggeven.
+function comparable(value){
+  return JSON.stringify(value,(key,v)=>{
+    if(!v||typeof v!=='object'||Array.isArray(v))return v;
+    return Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]]));
+  });
+}
+function extraCustomer(local,remote){
+  const key=v=>String(v??'').trim().toLowerCase();
+  const a=local.klanten,b=remote?.klanten;
+  if(!Array.isArray(a)||!Array.isArray(b)||!b.length||a.length!==b.length+1)return null;
+  const known=new Map();
+  for(const k of a){
+    const nr=key(k?.klantNr);
+    if(!nr||!key(k.naam)||known.has(nr))return null;
+    known.set(nr,k);
+  }
+  for(const k of b){
+    const nr=key(k?.klantNr);
+    if(!known.has(nr)||key(known.get(nr).naam)!==key(k.naam))return null;
+    known.delete(nr);
+  }
+  const customer=known.values().next().value;
+  if(b.some(k=>key(k.naam)===key(customer.naam)||(key(customer.id)&&key(k.id)===key(customer.id))))return null;
+  return customer;
+}
+async function reconcile(row,start,user){
+  const local=safePayload(),remote=row.payload;
+  const customer=extraCustomer(local,remote);
+  let ts=row.updated_at;
+  if(customer){
+    const question='Alleen '+customer.klantNr+' ('+customer.naam+') toevoegen aan de cloud van '+loadCloudSession().email+
+      '? De bestaande '+remote.klanten.length+' klanten en alle andere cloudgegevens blijven behouden.';
+    if(!confirm(question)){state('Geannuleerd. Geen gegevens gewijzigd.','warn');return false}
+    const payload={...remote,klanten:[...remote.klanten,customer]};
+    const result=await api('POST',{payload,base_updated_at:ts});
+    ts=result.row?.updated_at;
+    if(!ts)throw Error('Opslag niet bevestigd.');
+    if(edits!==start||comparable(local)!==comparable(result.row.payload)){
+      // Geen volledige koppeling zolang andere lokale of externe wijzigingen ontbreken.
+      base=null;
+      setMeta({owner:user,lastRemote:null});
+      setPending(true);
+      state('Klant toegevoegd. Andere verschillen blijven bewaard. Automatische synchronisatie gepauzeerd.','warn');
+      return true;
+    }
+  }else if(comparable(local)!==comparable(remote)){
+    throw Error('Verschillende versies. Lokaal '+local.klanten.length+' klanten, cloud '+(remote?.klanten?.length??'?')+'. Niets overschreven.');
+  }
+  account=user;base=ts;
+  setMeta({owner:user,lastRemote:ts,lastPush:new Date().toISOString()});
+  setPending(false);
+  state((customer?'Klant toegevoegd. ':'')+'Gekoppeld met '+local.klanten.length+' klanten.','ok');
+  return true;
+}
 async function sync(mode,silent=false){
   if(busy||silent&&!linked())return false;
   busy=true;
@@ -104,7 +159,8 @@ async function sync(mode,silent=false){
     const upload=mode==='force'||mode==='push'||(mode==='auto'&&(pending()||!row));
     if(upload){
       if(mode!=='force' && row && (!linked()||base!==ts)){
-        throw Error('Conflict. Maak een back-up en kies Van cloud of Forceer lokale versie.');
+        if(!silent && (!meta().owner||meta().owner===user))return await reconcile(row,start,user);
+        throw Error('Versies verschillen. Niets overschreven. Controleer het account en kies Opslaan naar cloud om te vergelijken.');
       }
       if(!row && (silent||!confirm('Huidige administratie als eerste versie opslaan bij '+loadCloudSession().email+'?')))return false;
       const result=await api('POST',{payload:safePayload(),base_updated_at:ts});
@@ -116,16 +172,18 @@ async function sync(mode,silent=false){
       log('Gegevens naar cloud','ok');
     }else{
       if(!row)throw Error('Cloud is leeg.');
-      if(linked()&&ts===base&&!pending()){state('Cloudversie is actueel.','ok');return true}
+      if(linked()&&ts===base&&!pending()){state('Cloudversie onveranderd. Cloud: '+row.payload.klanten.length+' klanten. Dit apparaat: '+data.klanten.length+'.','ok');return true}
       if((!linked()||pending())&&(silent||!confirm('Lokale gegevens vervangen door de cloudversie? Er wordt een herstelkopie gemaakt.')))return false;
       replaceData(row.payload);
       account=user;base=ts;
       setMeta({owner:user,lastRemote:base,lastPull:new Date().toISOString()});
       setPending(false);
       log('Cloudgegevens opgehaald','ok');
-      window.render?.();window.gioRitInit?.();
+      window.render?.();
+      if($('gioClientList'))window.gioRenderClients?.();
+      window.gioRitInit?.();
     }
-    state(pending()?'Nieuwe wijzigingen in wachtrij.':'Synchronisatie voltooid.','ok');
+    state(pending()?'Nieuwe wijzigingen in wachtrij.':'Synchronisatie voltooid met '+data.klanten.length+' klanten.','ok');
     return true;
   }catch(e){state(e.message,'warn');return false}
   finally{busy=false;refresh()}

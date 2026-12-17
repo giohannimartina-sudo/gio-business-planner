@@ -50,6 +50,59 @@ def test(browser):
         f.evaluate("""()=>{cloudSession={access_token:'test1',user:{id:'test1'},email:'Test'};
           localStorage.setItem('gioCloudSession',JSON.stringify(cloudSession))}""")
         return p
+    # De computer heeft een lokale kopie van negen klanten en één nieuwe klant.
+    # De telefoon heeft de laatst bekende versie al opgehaald.
+    desktop=device(1440)
+    phone=device(390)
+    pc=desktop.frames[1].evaluate
+    mobile=phone.frames[1].evaluate
+    seed=pc("""()=>{
+      data.klanten=Array.from({length:9},(_,i)=>({naam:'Klant '+i,klantNr:'K2026-00'+(i+1)}));
+      gioClientsInit();save();return JSON.parse(JSON.stringify(data))
+    }""")
+    seed.pop('syncLog',None)
+    rows['test1']={'user_id':'test1','updated_at':'2026-12-11T20:09:57.260+00:00','data':seed}
+    assert mobile('cloudPull()')
+    assert pc("""()=>{
+      klantNaam.value='Nieuwe klant';addKlant();return data.klanten.length
+    }""")==10
+    assert pc("""async()=>{
+      const original=window.confirm;
+      window.confirm=()=>false;
+      try{return !await cloudPush()}finally{window.confirm=original}
+    }""")
+    assert rows['test1']['data']==seed
+    assert pc("""async()=>{
+      const k=data.klanten.at(-1), nr=k.klantNr, name=k.naam;
+      k.klantNr=data.klanten[0].klantNr;
+      const collision=await cloudPush();
+      k.klantNr=nr;k.naam=data.klanten[0].naam;
+      const duplicate=await cloudPush();
+      k.naam=name;
+      return !collision&&!duplicate
+    }""")
+    assert rows['test1']['data']==seed
+    assert pc("cloudPush()"),pc("cloudStatus.innerText")
+    uploaded=rows['test1']['data']
+    assert len(uploaded['klanten'])==10 and uploaded['klanten'][-1]['naam']=='Nieuwe klant'
+    assert {**uploaded,'klanten':uploaded['klanten'][:-1]}==seed
+    phone.frames[1].wait_for_function("data.klanten.length===10",timeout=20000)
+    assert mobile("document.getElementById('gioClientList').textContent.includes('Nieuwe klant')")
+    assert pc("cloudPush()"),pc("cloudStatus.innerText")
+    assert len(rows['test1']['data']['klanten'])==10
+    print('9 naar 10 klanten, bevestiging, automatische ontvangst en herhaling OK')
+    rows['test1']['data']['cloudOnly']=True
+    rows['test1']['updated_at']='2026-12-12T20:09:57.260+00:00'
+    assert pc("""()=>{
+      data.klanten.push({klantNr:'K2026-011',naam:'Anders'});
+      data.localOnly=true;save();return cloudPush()
+    }""")
+    assert rows['test1']['data']['cloudOnly'] and 'localOnly' not in rows['test1']['data']
+    assert pc("data.localOnly && localStorage.getItem('gioCloudPendingV027')==='1'")
+    assert not pc("cloudPush()")
+    desktop.close()
+    phone.close()
+    rows.clear()
     # De extra stabiliteitscontrole wordt pas na enkele seconden geladen.
     # Ook zonder dat script moet de factuur zelf overbetaling voorkomen.
     early=browser.new_page(service_workers='block')
