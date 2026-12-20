@@ -28,7 +28,7 @@ export default function Home() {
 
     const personnel = doc.createElement('script');
     personnel.id = 'gio-personnel-js';
-    personnel.src = '/gio-personnel-pro.js?v=032';
+    personnel.src = '/gio-personnel-pro.js?v=033';
     personnel.defer = true;
     doc.body.appendChild(personnel);
 
@@ -127,6 +127,9 @@ export default function Home() {
     hoursPro.src='/gio-hours-pro.js?v=032';
     hoursPro.defer=true;
     doc.body.appendChild(hoursPro);
+    const costs = doc.createElement('script');
+    costs.src = '/gio-clock-costs.js?v=1';
+    doc.body.appendChild(costs);
 
     const materialsPro=document.createElement('script');
     materialsPro.id='gio-materials-pro-js';

@@ -126,6 +126,9 @@ def test(browser):
         saved=screen.frames[1]
         saved.wait_for_function("document.getElementById('gioCloudState')!==null")
         assert saved.evaluate('[data.facturen.length,data.klantBetalingen.length,data.uren.length,data.voorraad.length]')==[1,2,1,1]
+        saved.wait_for_function("document.querySelectorAll('.gioClockCosts').length===2")
+        assert saved.evaluate(Path(__file__).with_name('clock-costs.js').read_text())
+        print(width,'dagkosten, pauze, klant- en projecttarief OK')
         screen.close()
     a=device(390)
     b=device(1440)
