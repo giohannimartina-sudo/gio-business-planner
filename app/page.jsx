@@ -88,7 +88,7 @@ export default function Home() {
 
     const invoices = doc.createElement('script');
     invoices.id = 'gio-invoices-pro-js';
-    invoices.src = '/gio-invoices-pro.js?v=032';
+    invoices.src = '/gio-invoices-pro.js?v=033';
     invoices.defer = true;
     doc.body.appendChild(invoices);
 
@@ -127,9 +127,6 @@ export default function Home() {
     hoursPro.src='/gio-hours-pro.js?v=032';
     hoursPro.defer=true;
     doc.body.appendChild(hoursPro);
-    const costs = doc.createElement('script');
-    costs.src = '/gio-clock-costs.js?v=1';
-    doc.body.appendChild(costs);
 
     const materialsPro=document.createElement('script');
     materialsPro.id='gio-materials-pro-js';
@@ -139,7 +136,7 @@ export default function Home() {
 
     const projectArchive=document.createElement('script');
     projectArchive.id='gio-project-archive-js';
-    projectArchive.src='/gio-project-archive.js?v=032';
+    projectArchive.src='/gio-project-archive.js?v=033';
     projectArchive.defer=true;
     doc.body.appendChild(projectArchive);
 

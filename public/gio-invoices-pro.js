@@ -50,6 +50,29 @@ function fill(){
  $('gioInvoiceProject').innerHTML='<option value="">Niet gekoppeld</option>'+data.projecten.map(p=>`<option>${esc(p.naam||p.project||'')}</option>`).join('');
  $('gioInvoiceOffer').innerHTML='<option value="">Niet gekoppeld</option>'+data.offertes.filter(o=>o.id!=null).map(o=>`<option value="${esc(o.id)}">${esc(o.nummer)} — ${esc(o.klant)}</option>`).join('');
 }
+let selectedProject='',dirty=false;
+function selectInvoiceProject(){
+ const field=$('gioInvoiceProject'),name=field.value;
+ if(editId){field.value=selectedProject;return}
+ if(dirty&&!confirm('Handmatig aangepaste regels vervangen door de regels van dit project?')){
+   field.value=selectedProject;return;
+ }
+ const bill=name?gioProjectBilling(name,{vat:21}):null;
+ if(bill?.unpriced){
+   alert('Stel eerst het reistarief in bij Uren of kies Niet doorberekenen.');
+   field.value=selectedProject;return;
+ }
+ if(name&&data.facturen.some(x=>x.project===name)&&!confirm('Voor dit project bestaat al een factuur. Controleer dubbele posten. Toch alle projectregels laden?')){
+   field.value=selectedProject;return;
+ }
+ selectedProject=name;dirty=false;
+ const client=gioClient(name).naam;
+ if(name)$('gioInvoiceClient').value=client;
+ lines=bill?.lines.length?bill.lines.map(({omschrijving,aantal,prijs,btw,eenheid})=>({
+   omschrijving:omschrijving+(eenheid==='post'?'':' ('+eenheid+')'),aantal,prijs,btw
+ })):[{omschrijving:'Arbeid en werkzaamheden',aantal:1,prijs:0,btw:21}];
+ renderLines();
+}
 function renderLines(){
  $('gioInvoiceLines').innerHTML=lines.map((l,i)=>`<div class="gioInvoiceLine">
  <div><label>Omschrijving</label><input value="${esc(l.omschrijving)}" oninput="gioInvoiceLineChange(${i},'omschrijving',this.value)"></div>
@@ -58,9 +81,9 @@ function renderLines(){
  <div><label>BTW %</label><input type="number" value="${l.btw}" oninput="gioInvoiceLineChange(${i},'btw',this.value)"></div>
  <button class="del" onclick="gioDeleteInvoiceLine(${i})">🗑️</button></div>`).join('');
 }
-window.gioAddInvoiceLine=()=>{lines.push({omschrijving:'',aantal:1,prijs:0,btw:21});renderLines()}
-window.gioDeleteInvoiceLine=i=>{lines.splice(i,1);renderLines()}
-window.gioInvoiceLineChange=(i,k,v)=>{lines[i][k]=k==='omschrijving'?v:+v||0}
+window.gioAddInvoiceLine=()=>{dirty=true;lines.push({omschrijving:'',aantal:1,prijs:0,btw:21});renderLines()}
+window.gioDeleteInvoiceLine=i=>{dirty=true;lines.splice(i,1);renderLines()}
+window.gioInvoiceLineChange=(i,k,v)=>{dirty=true;lines[i][k]=k==='omschrijving'?v:+v||0}
 function totals(inv){
  let excl=0,btw=0;
  inv.regels.forEach(l=>{const base=(+l.aantal||0)*(+l.prijs||0);excl+=base;btw+=base*(+l.btw||0)/100});
@@ -76,13 +99,18 @@ function status(inv){
  return inv.status||'Concept';
 }
 window.gioNewInvoice=()=>{
- ensure();editId='';lines=[{omschrijving:'Arbeid en werkzaamheden',aantal:1,prijs:0,btw:21}];
+ ensure();editId='';dirty=false;selectedProject='';
+ $('gioInvoiceProject').onchange=selectInvoiceProject;
+ lines=[{omschrijving:'Arbeid en werkzaamheden',aantal:1,prijs:0,btw:21}];
  fill();$('gioInvoiceFormTitle').textContent='Nieuwe factuur';$('gioInvoiceNumber').value=nextNumber();$('gioInvoiceDate').value=new Date().toISOString().slice(0,10);const d=new Date();d.setDate(d.getDate()+14);$('gioInvoiceDue').value=d.toISOString().slice(0,10);$('gioInvoiceStatus').value='Concept';$('gioInvoiceIntro').value='';renderLines();$('gioInvoiceForm').style.display='block';$('gioInvoiceForm').scrollIntoView({behavior:'smooth'})
 }
 window.gioCloseInvoiceForm=()=>{$('gioInvoiceForm').style.display='none'}
 window.gioSaveInvoice=()=>{
  ensure();const klant=$('gioInvoiceClient').value;if(!klant){alert('Kies klant');return}
  const old=data.facturen.find(x=>String(x.id)===String(editId));
+ if(!old&&selectedProject&&gioClient(selectedProject).naam&&gioClient(selectedProject).naam!==klant){
+   alert('De klant hoort niet bij het gekozen project.');return;
+ }
  const inv={id:editId||uid(),nummer:$('gioInvoiceNumber').value,klant,project:$('gioInvoiceProject').value,offerteId:$('gioInvoiceOffer').value,datum:$('gioInvoiceDate').value,vervaldatum:$('gioInvoiceDue').value,status:$('gioInvoiceStatus').value,omschrijving:$('gioInvoiceIntro').value.trim(),regels:JSON.parse(JSON.stringify(lines)),voorwaarden:$('gioInvoiceTerms').value.trim(),historie:[...(old?.historie||[])]};
  inv.historie.unshift({tijd:new Date().toISOString(),actie:old?'Factuur gewijzigd':'Factuur aangemaakt'});
  const i=data.facturen.findIndex(x=>String(x.id)===String(inv.id));i>=0?data.facturen.splice(i,1,inv):data.facturen.unshift(inv);save();gioCloseInvoiceForm();gioRenderInvoices()
@@ -95,7 +123,7 @@ window.gioRenderInvoices=()=>{
  $('gioInvoiceSummary').innerHTML=`<div><small>Totaal gefactureerd</small><b>${eur(total)}</b></div><div><small>Betaald</small><b>${eur(paid)}</b></div><div><small>Openstaand</small><b>${eur(open)}</b></div><div><small>Te laat</small><b>${late}</b></div>`;
  $('gioInvoiceList').innerHTML=rows.length?rows.map(inv=>{const t=totals(inv),st=inv.calcStatus;return `<article class="gioInvoiceCard ${st==='Betaald'?'paid':st==='Te laat'?'overdue':''}"><div><b>${esc(inv.nummer)} — ${esc(inv.klant)}</b><br><small>${esc(inv.project||'')} • ${esc(st)} • vervalt ${esc(inv.vervaldatum||'-')}</small></div><div style="font-size:20px;color:#f4c400;font-weight:900">${eur(t.incl)}</div><div><small>Betaald ${eur(t.paid)} • Open ${eur(t.open)}</small></div><div class="gioInvoiceActions"><button onclick="gioEditInvoice('${inv.id}')">✏️</button><button onclick="gioPrintInvoice('${inv.id}')">🖨️ PDF/Print</button><button onclick="gioOpenPayment('${inv.id}')">💳 Betaling</button><button onclick="gioSendReminder('${inv.id}')">🔔 Herinnering</button><button class="del" onclick="gioDeleteInvoice('${inv.id}')">🗑️</button></div></article>`}).join(''):'<p>Nog geen facturen.</p>';
 }
-window.gioEditInvoice=id=>{const inv=data.facturen.find(x=>String(x.id)===String(id));if(!inv)return;editId=inv.id;fill();$('gioInvoiceFormTitle').textContent='Factuur bewerken';$('gioInvoiceNumber').value=inv.nummer;$('gioInvoiceClient').value=inv.klant;$('gioInvoiceProject').value=inv.project||'';$('gioInvoiceOffer').value=inv.offerteId||'';$('gioInvoiceDate').value=inv.datum||'';$('gioInvoiceDue').value=inv.vervaldatum||'';$('gioInvoiceStatus').value=inv.status||'Concept';$('gioInvoiceIntro').value=inv.omschrijving||'';$('gioInvoiceTerms').value=inv.voorwaarden||'';lines=JSON.parse(JSON.stringify(inv.regels||[]));renderLines();$('gioInvoiceForm').style.display='block';$('gioInvoiceForm').scrollIntoView({behavior:'smooth'})}
+window.gioEditInvoice=id=>{const inv=data.facturen.find(x=>String(x.id)===String(id));if(!inv)return;editId=inv.id;$('gioInvoiceProject').onchange=null;fill();$('gioInvoiceFormTitle').textContent='Factuur bewerken';$('gioInvoiceNumber').value=inv.nummer;$('gioInvoiceClient').value=inv.klant;$('gioInvoiceProject').value=inv.project||'';$('gioInvoiceOffer').value=inv.offerteId||'';$('gioInvoiceDate').value=inv.datum||'';$('gioInvoiceDue').value=inv.vervaldatum||'';$('gioInvoiceStatus').value=inv.status||'Concept';$('gioInvoiceIntro').value=inv.omschrijving||'';$('gioInvoiceTerms').value=inv.voorwaarden||'';lines=JSON.parse(JSON.stringify(inv.regels||[]));renderLines();$('gioInvoiceForm').style.display='block';$('gioInvoiceForm').scrollIntoView({behavior:'smooth'})}
 window.gioOpenPayment=id=>{const inv=data.facturen.find(x=>String(x.id)===String(id));if(!inv)return;const t=totals(inv);$('gioPaymentInvoiceId').value=id;$('gioPaymentDate').value=new Date().toISOString().slice(0,10);$('gioPaymentAmount').value=t.open.toFixed(2);$('gioPaymentInvoiceInfo').innerHTML=`<b>${esc(inv.nummer)} — ${esc(inv.klant)}</b><br>Openstaand: ${eur(t.open)}`;$('gioPaymentPanel').style.display='block';renderPayments(inv);$('gioPaymentPanel').scrollIntoView({behavior:'smooth'})}
 function renderPayments(inv){const rows=data.klantBetalingen.filter(p=>String(p.factuurId)===String(inv.id));$('gioPaymentHistory').innerHTML='<h3>Betalingen</h3>'+(rows.length?rows.map(p=>`<div class="gioPaymentRow">${esc(p.datum)} • ${eur(p.bedrag)} • ${esc(p.betaalwijze||'')} ${p.referentie?'• '+esc(p.referentie):''}</div>`).join(''):'Nog geen betalingen.')}
 window.gioSavePayment=()=>{

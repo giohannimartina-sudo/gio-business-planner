@@ -20,20 +20,21 @@ function interval(start,end){
   const a=toMin(start),b=toMin(end);
   return [a,b<a?b+1440:b];
 }
-function summary(project,key,day,draft,client){
+function summary(project,key,day,draft,client,fallback){
   const dates=new Map();
   function bucket(date){
-    if(!dates.has(date))dates.set(date,{work:0,mins:0,travel:0,route:0,spans:[],overlap:0,km:0,mat:0,parking:0,other:0});
+    if(!dates.has(date))dates.set(date,{sources:[],net:{mat:0,parking:0,other:0},work:0,mins:0,travel:0,route:0,spans:[],overlap:0,km:0,mat:0,parking:0,other:0});
     return dates.get(date);
   }
   const matches=x=>x.project===project&&(!client||!x.klant||x.klant===client);
   for(const x of [...data.uren,...(draft?[draft]:[])].filter(matches)){
     const b=bucket(dateOf(x));
-    if(x.soort==='reis'){b.travel+=Math.round(number(x.uren)*60);continue}
+    if(x.soort==='reis'){b.travel+=Math.round(gioHours(x)*60);continue}
     const span=interval(x.start,x.einde);
     if(span)b.spans.push(span);
-    b.work+=cents(gioAmountHour(x,x.tarief||data.uurloon));
-    b.mins+=Math.round(number(x.uren)*60);
+    b.sources.push(x);
+    b.work+=cents(gioAmountHour(x,x.tarief||fallback||data.uurloon));
+    b.mins+=Math.round(gioHours(x)*60);
   }
   for(const x of gioBillableTrips().filter(matches)){
     const b=bucket(dateOf(x));
@@ -48,10 +49,16 @@ function summary(project,key,day,draft,client){
     }else b.route+=Math.round(number(x.reistijdVerkeer||x.reistijdNormaal));
   }
   for(const x of data.materiaal.filter(matches)){
-    if(x.doorberekenen!==false)bucket(dateOf(x)).mat+=cents(gioAmountMat(x));
+    if(x.doorberekenen===false)continue;
+    const b=bucket(dateOf(x)),amount=gioAmountMat(x);
+    b.mat+=cents(amount);
+    b.net.mat+=netCost(x,amount);
   }
   for(const x of data.uitgaven.filter(matches)){
-    if(x.doorberekenen===true)bucket(dateOf(x))[/parkeer|parkeren/i.test(x.categorie+' '+x.omschrijving)?'parking':'other']+=cents(x.bedrag);
+    if(x.doorberekenen!==true)continue;
+    const b=bucket(dateOf(x)),kind=/parkeer|parkeren/i.test(x.categorie+' '+x.omschrijving)?'parking':'other';
+    b[kind]+=cents(x.bedrag);
+    b.net[kind]+=netCost(x,number(x.bedrag));
   }
   for(const x of config().days)if(x.project===project)bucket(x.day).manual=x;
   const current=bucket(day);
@@ -74,8 +81,59 @@ function summary(project,key,day,draft,client){
     b.sum=b.work+b.fee+b.km+b.mat+b.parking+b.other;
     total+=b.sum;
   }
-  return {current,total,unpriced};
+  return {current,total,unpriced,dates};
 }
+// De dagkaart toont bonbedragen. Voor doorbelasting gaat de opgegeven
+// inkoop-btw er eerst af, vóór toepassing van het factuurtarief.
+function netCost(x,gross){
+  const tax=x.btwBedrag!=null?number(x.btwBedrag):gross-gross/(1+number(x.btwPerc)/100);
+  return cents(gross)-cents(tax);
+}
+window.gioInvoiceNetMaterial=x=>netCost(x,gioAmountMat(x))/100;
+window.gioProjectBilling=function(project,options={}){
+  const {naam:client,data:c}=gioClient(project);
+  const {dates,unpriced}=summary(project,c.klantNr||client,'',null,client,options.fallback);
+  const enabled=k=>options[k]!==false;
+  const lines=[],hours=[];
+  const sums={work:0,travel:0,km:0,mat:0,parking:0,other:0};
+  const labels={work:'Werkuren',travel:'Reisuren',km:'KM-vergoeding',mat:'Materiaal',parking:'Parkeerkosten',other:'Overige uitgaven'};
+  const vat=number(options.vat);
+  let minutes=0,travelMinutes=0;
+  function add(kind,amount,count=1,unit='post'){
+    if(!enabled(kind)||!amount)return;
+    sums[kind]+=amount;
+    const rate=Math.round(amount/count);
+    const exact=count>0&&Math.abs(count*100-Math.round(count*100))<1e-7&&Math.round(rate*count)===amount;
+    const description=labels[kind]+(!exact?' ('+fmt(count)+' '+unit+')':'');
+    const price=exact?rate:amount;
+    const existing=lines.find(l=>l.kind===kind&&l.prijs===price/100&&l.eenheid===unit&&l.omschrijving===description);
+    if(existing&&exact&&unit!=='post'&&Math.round((existing.aantal+count)*price)===existing.cent+amount){
+      existing.aantal=gioMoneyRound(existing.aantal+count);existing.cent+=amount;
+    }else lines.push({kind,omschrijving:description,aantal:exact?count:1,eenheid:exact?unit:'post',prijs:price/100,btw:vat,cent:amount});
+  }
+  for(const [date,b] of dates){
+    if(enabled('work')){
+      minutes+=b.mins;
+      if(b.mins){
+        const source=b.sources.length===1?b.sources[0]:{};
+        hours.push({datum:date,klant:client,start:source.start,einde:source.einde,uren:b.mins/60,bedrag:b.work/100});
+      }
+      add('work',b.work,b.mins/60,'uur');
+    }
+    if(enabled('travel'))travelMinutes+=b.minutes;
+    add('travel',b.fee,b.minutes/60,'uur');
+  }
+  const trips=enabled('km')?gioBillableTrips().filter(x=>x.project===project&&(!client||!x.klant||client===x.klant)):[];
+  for(const t of trips)add('km',cents(t.bedrag),number(t.km)||1,t.km?'km':'post');
+  for(const k of ['mat','parking','other'])add(k,[...dates.values()].reduce((s,b)=>s+b.net[k],0));
+  const subtotal=Object.values(sums).reduce((a,b)=>a+b,0);
+  const tax=Math.round(subtotal*vat/100);
+  const paid=gioRows(project).pay.reduce((s,x)=>s+cents(gioAmountPay(x)),0);
+  return {lines,hours,trips,unpriced:enabled('travel')&&unpriced,uren:minutes/60,reisuren:travelMinutes/60,
+    arbeid:sums.work/100,reis:sums.travel/100,km:sums.km/100,mat:sums.mat/100,
+    uit:(sums.parking+sums.other)/100,parking:sums.parking/100,other:sums.other/100,
+    sub:subtotal/100,btw:tax/100,total:(subtotal+tax)/100,paid:paid/100,open:(subtotal+tax-paid)/100};
+};
 function write(next){
   const old=data.clockCosts;
   data.clockCosts=next;

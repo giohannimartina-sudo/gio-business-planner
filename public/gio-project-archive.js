@@ -194,7 +194,7 @@ window.gioProjectOpenInvoice=id=>{
   const b=[...document.querySelectorAll('aside nav button')].find(x=>x.textContent.includes('Facturatie PRO'));
   if(typeof show==='function'&&$('facturatiepro2'))show('facturatiepro2',b||document.querySelector('aside nav button'));
   gioInvoicesInit?.();
-  setTimeout(()=>{gioNewInvoice?.();if($('gioInvoiceProject'))$('gioInvoiceProject').value=name(p);if($('gioInvoiceClient'))$('gioInvoiceClient').value=p.klant||''},100)
+  setTimeout(()=>{gioNewInvoice?.();if($('gioInvoiceProject')){$('gioInvoiceProject').value=name(p);$('gioInvoiceProject').dispatchEvent(new Event('change'))}if($('gioInvoiceClient'))$('gioInvoiceClient').value=p.klant||''},100)
 }
 window.gioProjectStatusOpenCard=id=>{
   const p=findP(id);if(!p)return;

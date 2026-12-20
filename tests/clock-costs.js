@@ -28,6 +28,27 @@
    check(rows().includes('537,83')&&rows().includes('587,83'),rows());
    saveUren();check(rows().includes('537,83')&&data.uren.at(-1).uren===8.5,rows());
    check(JSON.parse(localStorage.gioTestBetaald).clockCosts.rules[0].rate===35,'opslag');
+   data.uitgaven[0].btwBedrag=17.83-17.83/1.21;
+   gioFillProjectSelects();gioInvProject.value=p;gioInvBtwPct.value=21;
+   const previous=data.uren.shift();
+   gioRenderInvoice();
+   const bill=gioInvoiceTotals(p),card=financeTotals(p);
+   check(bill.sub===534.74&&bill.btw===112.30&&bill.total===647.04&&bill.parking===14.74,JSON.stringify(bill));
+   check(card.totaalProject===bill.sub&&card.reis===52.50,'projectkaart');
+   check(gioInvoicePrintable.textContent.includes('647,04')&&gioInvoicePrintable.textContent.includes('Reisuren'),'voorbeeld');
+   for(const [input,amount] of [[gioInvShowUren,425],[gioInvTravel,52.5],[gioInvKm,17.5],[gioInvShowMateriaal,25],[gioInvParking,14.74]]){
+     input.checked=false;
+     check(gioInvoiceTotals(p).sub===gioMoneyRound(534.74-amount),input.id);
+     input.checked=true;
+   }
+   gioInvBtwPct.value=9;check(gioInvoiceTotals(p).total===582.87,'9% btw');
+   gioInvBtwPct.value=0;check(gioInvoiceTotals(p).total===534.74,'0% btw');
+   gioInvBtwPct.value=21;
+   gioNewInvoice();gioInvoiceProject.value=p;gioInvoiceProject.dispatchEvent(new Event('change'));
+   check(gioInvoiceClient.value===client&&document.querySelectorAll('#gioInvoiceLines .gioInvoiceLine').length===5,'concept');
+   gioSaveInvoice();
+   check(data.facturen[0].regels.length===5&&gioMoneyRound(data.facturen[0].regels.reduce((s,l)=>s+l.aantal*l.prijs,0))===534.74,'regels opslaan');
+   data.uren.unshift(previous);
    data.ritten=[{id:'rit',starttijd:'08:00',eindtijd:'08:30'}];
    data.kmRegistraties[0].ritId='rit';
    uDatum.dispatchEvent(new Event('change'));
