@@ -70,6 +70,47 @@
    data.kmRegistraties.push({...entry,klant:'Anders',project:'C',reistijdNormaal:60});
    gioHoursProject.dispatchEvent(new Event('change'));
    check(pro.textContent.includes('Nog open'),pro.textContent);
+   data.uren=[];data.kmRegistraties=[];data.gioClientTrips=[];data.materiaal=[];data.uitgaven=[];
+   data.projecten[0].start=d;data.projecten[0].eind='2026-03-22';
+   data.clockCosts={rules:[{scope:'client',key:'K1',day:d,mode:'custom',rate:35}],days:[]};
+   data.klanten[0].gioRoute={km:50,rate:.35,minutes:90};
+   gioHoursInit();gioHoursProject.value=p;gioHoursClient.value=client;gioHoursDate.value=d;
+   at('08:00');gioHoursStart();at('10:00');gioHoursStop();
+   uDatum.value=d;uProject.value=p;uKlant.value=client;
+   at('11:00');clockIn();at('12:00');clockOut();saveUren();
+   const totals=()=>gioProjectBilling(p,{vat:21});
+   check(totals().km===17.5&&totals().report.days===1,'dubbele klok');
+   for(let i=17;i<=20;i++)data.uren.push({...entry,datum:'2026-03-'+i,uren:8,bedrag:400});
+   uDatum.dispatchEvent(new Event('change'));
+   for(const [field,value] of [['km',50],['rate',.35],['time',90]]){
+     const input=box.querySelector('[data-'+field+']');
+     input.value=value;input.dispatchEvent(new Event('input'));
+   }
+   box.querySelector('button').click();
+   const week=totals();
+   check(week.report.days===5&&week.report.returns===5&&week.report.travelDays===5,week.report.daysText);
+   check(week.km===87.5&&week.reis===262.5&&week.report.tripText.includes('250 km'),week.report.tripText);
+   check(week.report.plan[0].includes('5 van 5'),week.report.plan[0]);
+   const skip=box.querySelector('[data-skip]');
+   skip.checked=true;box.querySelector('button').click();
+   check(totals().report.travelDays===4&&totals().km===70&&totals().reis===210,'niet gereden');
+   check(totals().report.days===5,'werkdagen behouden');
+   skip.checked=false;box.querySelector('button').click();
+   data.kmRegistraties.push({...entry,km:12,bedrag:6,tarief:.5},{...entry,km:14,bedrag:7,tarief:.5});
+   check(totals().km===83&&totals().report.travelDays===5&&totals().report.returns===4,'handmatige ritten');
+   data.kmRegistraties=[];fillProSelects();proProjectSelect.value=p;renderProjectkaartPro();
+   check(proProjectContent.textContent.includes('5 reisdagen'),'projectkaart reisdagen');
+   gioBudgetDays.value=4;gioSaveDayPlan();
+   check(proProjectContent.textContent.includes('Meer werkdagen dan gepland'),'planning overschreden');
+   gioInvProject.value=p;gioRenderInvoice();
+   check(gioInvoicePrintable.textContent.includes('5 reisdagen'),'projectfactuur reisdagen');
+   gioNewInvoice();gioInvoiceProject.value=p;gioInvoiceProject.dispatchEvent(new Event('change'));
+   check(gioInvoiceDays.textContent.includes('5 werkdagen'),'concept werkdagen');
+   gioSaveInvoice();const saved=data.facturen[0];
+   data.uren=[];gioEditInvoice(saved.id);
+   const print=window.print;window.print=()=>{};
+   try{gioPreviewInvoice()}finally{window.print=print}
+   check(gioInvoicePrint.textContent.includes('250 km')&&gioInvoicePrint.textContent.includes('20-03-2026'),'bewaarde factuur');
    return true;
  }finally{window.Date=Real}
 }

@@ -15,6 +15,7 @@
   data.planning=(data.planning||[]).filter(x=>!(x.autoRange&&x.project===p.naam));
   eachDate(p.start,p.eind||p.start).forEach((datum,idx)=>data.planning.push({datum,tijd:idx===0?'08:00':'Hele dag',klant:p.klant||'',project:p.naam,notitie:`Projectdag ${idx+1} van ${daysInclusive(p.start,p.eind||p.start)}`,door:currentUser||'SAMMAR88',status:isDone(p)?'Gereed':'Wacht',statusSinds:'',autoRange:true,projectColor:p.kleur}));
  }
+ window.gioSyncPlannedRange=syncRange;
  function injectProjectFields(){
   const start=document.getElementById('projStart');if(!start||document.getElementById('projEind'))return;
   const endWrap=document.createElement('div');endWrap.innerHTML='<label>Einddatum</label><input type="date" id="projEind">';
@@ -56,16 +57,16 @@
   const sec=document.createElement('section');sec.id='analyse';sec.className='page';sec.innerHTML=`<div class="card dark"><h2>📊 Analyse</h2><p>Geplande duur, werkelijke dagen, uitloop, omzet, kosten en openstaand per project.</p></div><div class="card"><div class="row"><div><label>Jaar</label><select id="analyseJaar" onchange="renderAnalysis()"><option value="all">Alle jaren</option></select></div><div><label>Status</label><select id="analyseStatus" onchange="renderAnalysis()"><option value="all">Alle statussen</option><option>Gepland</option><option>In uitvoering</option><option>Werk done</option><option>Factureren</option><option>Factuur verzonden</option><option>Betaald</option></select></div></div><div class="gioTileGrid" id="analyseKpis"></div></div><div class="card"><h2>Projectanalyse</h2><div style="overflow:auto"><table><thead><tr><th>Kleur</th><th>Project</th><th>Klant</th><th>Gepland</th><th>Werkelijk</th><th>Verschil</th><th>Uren</th><th>Omzet</th><th>Kosten</th><th>Openstaand</th></tr></thead><tbody id="analyseTable"></tbody></table></div></div>`;
   document.querySelector('main').appendChild(sec);
  }
- function actualDates(p){return [...new Set((data.uren||[]).filter(x=>x.project===p.naam&&x.datum).map(x=>x.datum))].sort()}
+ function actualDates(p){return [...new Set((data.uren||[]).filter(x=>x.project===p.naam&&x.datum&&x.soort!=='reis'&&gioHours(x)>0).map(x=>x.datum))].sort()}
  window.renderAnalysis=function(){
   const box=document.getElementById('analyseTable');if(!box)return;ensureProjectMeta();
   const years=[...new Set((data.projecten||[]).map(p=>(p.start||'').slice(0,4)).filter(Boolean))].sort();let y=document.getElementById('analyseJaar');if(y&&y.options.length===1){years.forEach(v=>y.add(new Option(v,v)))}
   let projects=(data.projecten||[]).filter(p=>(!y||y.value==='all'||(p.start||'').startsWith(y.value))&&(!analyseStatus||analyseStatus.value==='all'||p.status===analyseStatus.value));
   let totalPlan=0,totalActual=0,totalOver=0,totalOpen=0;
   box.innerHTML=projects.map((p,i)=>{
-   let planned=daysInclusive(p.start,p.eind||p.start),dates=actualDates(p),actual=dates.length||0;
-   if(!isDone(p)&&p.eind&&today()>p.eind)actual=Math.max(actual,daysInclusive(p.start,today()));
-   let diff=actual-planned,t=typeof financeTotals==='function'?financeTotals(p.naam):projectTotals(p.naam),cost=(t.materiaal||0)+(t.uitgaven||0),open=t.open??Math.max(0,(t.totaalProject||t.totaal||0)-(t.betaald||0));
+   let planned=window.gioPlannedDays?gioPlannedDays(p):daysInclusive(p.start,p.eind||p.start),dates=actualDates(p),actual=dates.length||0;
+
+   let diff=planned?actual-planned:0,t=typeof financeTotals==='function'?financeTotals(p.naam):projectTotals(p.naam),cost=(t.materiaal||0)+(t.uitgaven||0),open=t.open??Math.max(0,(t.totaalProject||t.totaal||0)-(t.betaald||0));
    totalPlan+=planned;totalActual+=actual;totalOver+=Math.max(0,diff);totalOpen+=open;
    return `<tr><td><span class="rcColorDot" style="background:${projectColor(p,i)}"></span></td><td>${gioEsc(p.naam)}</td><td>${gioEsc(p.klant||'-')}</td><td>${planned} dagen</td><td>${actual} dagen</td><td><span class="${diff>0?'rcOver':diff<0?'rcUnder':'rcOnTime'}">${diff>0?'+'+diff:diff} dagen</span></td><td>${Number(t.urenSom||0).toFixed(2)}</td><td>${euro(t.totaalProject||t.totaal||0)}</td><td>${euro(cost)}</td><td>${euro(open)}</td></tr>`
   }).join('')||'<tr><td colspan="10">Geen projecten voor dit filter.</td></tr>';
