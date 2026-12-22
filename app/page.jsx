@@ -159,7 +159,7 @@ export default function Home() {
 
     const liveReady=document.createElement('script');
     liveReady.id='gio-live-readiness-pro-js';
-    liveReady.src='/gio-live-readiness-pro.js?v=032';
+    liveReady.src='/gio-live-readiness-pro.js?v=040';
     liveReady.defer=true;
     doc.body.appendChild(liveReady);
 
@@ -189,7 +189,7 @@ export default function Home() {
 
     const cloudPro=document.createElement('script');
     cloudPro.id='gio-cloud-sync-pro-js';
-    cloudPro.src='/gio-cloud-sync-pro.js?v=032';
+    cloudPro.src='/gio-cloud-sync-pro.js?v=040';
     cloudPro.defer=true;
     doc.body.appendChild(cloudPro);
 
@@ -247,7 +247,7 @@ export default function Home() {
       if (doc.getElementById('gio-final-live-test-005-js')) return;
       const finalTest = doc.createElement('script');
       finalTest.id = 'gio-final-live-test-005-js';
-      finalTest.src = '/gio-final-live-test-005.js?v=005';
+      finalTest.src = '/gio-final-live-test-005.js?v=006';
       doc.body.appendChild(finalTest);
     }, 7600);
 

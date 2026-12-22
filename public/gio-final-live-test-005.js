@@ -32,7 +32,7 @@ async function run(){
  r.push(T('Geen dubbeltelling',direct===50,`Losse projectbetaling ${eur(direct)}; factuurbetaling apart`));
  const issues=integrity();r.push(T('Gegevenskoppelingen',issues.length===0,issues.length?`${issues.length} aandachtspunt(en)`:'Geen ontbrekende koppelingen'));
  try{const q=await fetch('/api/km-route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({origin:'Wilnis, Nederland',destination:'Gouda, Nederland'})}),j=await q.json();r.push(T('Google KM Routes',q.ok&&+j.km>0,q.ok?`${(+j.km).toFixed(1)} km · ${j.minutes} min`:(j.error||'Niet beschikbaar')))}catch(e){r.push(T('Google KM Routes',false,e.message))}
- try{const q=await fetch('/api/gio-sync?device_key=gio-master',{cache:'no-store'}),j=await q.json();r.push(T('Cloud Sync',q.ok,q.ok?(j.row?'Verbonden + masterdata':'Verbonden, cloud nog leeg'):(j.error||'Cloudfout')))}catch(e){r.push(T('Cloud Sync',false,e.message))}
+ try{if(typeof window.gioCloudReadCheck!=='function')throw new Error('Cloud Sync wordt geladen.');const j=await window.gioCloudReadCheck();r.push(T('Cloud Sync',j.ok,j.ok?(j.hasMaster?'Verbonden + masterdata':'Verbonden, cloud nog leeg'):j.error));r.push(T('Cloud schrijven',j.ok&&!j.readOnly,j.readOnly?'Testmodus: alleen-lezen':'Schrijven beschikbaar'))}catch(e){r.push(T('Cloud Sync',false,e.message))}
  let backups=[];try{backups=JSON.parse(localStorage.getItem('gioAutoBackupsV016')||'[]')}catch(e){}
  r.push(T('Lokale backup',backups.length>0,backups.length?`${backups.length} backup(s)`:'Maak nog een lokale backup'));
  const master=localStorage.getItem('gioLastMasterExport');r.push(T('MASTER-backup',!!master,master?new Date(master).toLocaleString('nl-NL'):'Maak nog een MASTER-export'));

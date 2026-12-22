@@ -38,9 +38,9 @@ function downloadMaster(){
 }
 async function cloud(){
   try{
-    const r=await fetch('/api/gio-sync?device_key=gio-master',{cache:'no-store'});
-    const j=await r.json();
-    return {ok:r.ok,row:j.row||null,error:j.error||''}
+    if(typeof window.gioCloudReadCheck!=='function')return {ok:false,row:null,error:'Cloud Sync wordt geladen.'};
+    const result=await window.gioCloudReadCheck();
+    return {ok:result.ok,row:result.hasMaster?{}:null,error:result.error,readOnly:result.readOnly};
   }catch(e){return {ok:false,row:null,error:e.message}}
 }
 async function render(){
@@ -50,6 +50,7 @@ async function render(){
   const fresh=b && Date.now()-new Date(b.createdAt).getTime()<86400000;
   const checks=[
     ['Cloudverbinding',cm.ok,cm.ok?(cm.row?'Masterdata aanwezig':'Verbonden, cloud leeg'):cm.error],
+    ['Cloud schrijven',cm.ok&&!cm.readOnly,cm.readOnly?'Testmodus: alleen-lezen':'Schrijven beschikbaar'],
     ['Sync-wachtrij',!q,q?'Openstaande wijzigingen':'Geen openstaande wijzigingen'],
     ['Lokale back-up',!!fresh,b?new Date(b.createdAt).toLocaleString('nl-NL'):'Nog geen back-up'],
     ['Master export',!!last,last?new Date(last).toLocaleString('nl-NL'):'Nog niet gemaakt'],

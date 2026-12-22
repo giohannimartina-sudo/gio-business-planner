@@ -511,7 +511,7 @@ html[data-gio-theme="dark"] body{background:#080a0f!important;color:#f9fafb!impo
  <div id="betalingenOverzicht"></div>
 </section>
 <section id="cloud" class="page">
- <div class="gioProjectHero"><h2>☁️ Cloud Sync</h2><p>Synchroniseer dezelfde gegevens tussen telefoon en desktop via Supabase.</p></div>
+ <div class="gioProjectHero"><h2>☁️ Cloud Sync</h2><p>Log in voor beveiligde toegang tot de centrale administratie.</p></div>
  <div class="card gioCloudBox">
   <h2>Inloggen Cloud</h2>
   <div class="row"><div><label>Supabase e-mail</label><input id="cloudEmail" type="email" placeholder="jouw e-mail"></div><div><label>Wachtwoord</label><input id="cloudPass" type="password" placeholder="wachtwoord"></div></div>
@@ -1122,7 +1122,7 @@ function renderCloud(){if(document.getElementById('cloudEmail')){cloudEmail.valu
 let cloudSession=null;
 async function cloudConfig(){let r=await fetch('/api/config');let c=await r.json();if(!c.url||!c.anonKey)throw new Error('Supabase variabelen ontbreken');return c}
 function cloudStatusMsg(t){let e=document.getElementById('cloudStatus');if(e)e.innerText='Status: '+t}
-async function cloudLogin(){try{let c=await cloudConfig();let email=cloudEmail.value.trim(),password=cloudPass.value;if(!email||!password){alert('Vul e-mail en wachtwoord in');return}let r=await fetch(c.url+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:c.anonKey,'Content-Type':'application/json'},body:JSON.stringify({email,password})});let s=await r.json();if(!r.ok)throw new Error(s.error_description||s.msg||'Login mislukt');cloudSession={...s,config:c,email};localStorage.setItem('gioCloudEmail',email);localStorage.setItem('gioCloudSession',JSON.stringify(cloudSession));cloudStatusMsg('ingelogd als '+email)}catch(e){cloudStatusMsg(e.message)}}
+async function cloudLogin(){try{let c=await cloudConfig();let email=cloudEmail.value.trim(),password=cloudPass.value;if(!email||!password){alert('Vul e-mail en wachtwoord in');return}let r=await fetch(c.url+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:c.anonKey,'Content-Type':'application/json'},body:JSON.stringify({email,password})});let s=await r.json();if(!r.ok)throw new Error(s.error_description||s.msg||'Login mislukt');cloudSession={...s,config:c,email};localStorage.setItem('gioCloudEmail',email);localStorage.setItem('gioCloudSession',JSON.stringify(cloudSession));cloudPass.value='';cloudStatusMsg('ingelogd als '+email);if(window.gioCloudInit)await window.gioCloudInit()}catch(e){cloudStatusMsg(e.message)}}
 
 function loadCloudSession(){if(cloudSession)return cloudSession;try{cloudSession=JSON.parse(localStorage.getItem('gioCloudSession')||'null')}catch(e){}return cloudSession}
 async function refreshCloudSession(){
@@ -1134,8 +1134,10 @@ async function refreshCloudSession(){
 }
 async function validCloudSession(){let s=loadCloudSession();if(!s)return null;let expires=(s.expires_at||0)*1000;if(expires&&Date.now()>expires-60000)s=await refreshCloudSession();return s}
 
-async function cloudPush(){try{let s=await validCloudSession();if(!s){await cloudLogin();s=await validCloudSession()}if(!s)return;let c=s.config||await cloudConfig();let body={user_id:s.user.id,data:data,updated_at:new Date().toISOString()};let r=await fetch(c.url+'/rest/v1/planner_data?on_conflict=user_id',{method:'POST',headers:{apikey:c.anonKey,Authorization:'Bearer '+s.access_token,'Content-Type':'application/json',Prefer:'resolution=merge-duplicates'},body:JSON.stringify(body)});if(!r.ok)throw new Error(await r.text());cloudStatusMsg('opgeslagen naar cloud '+new Date().toLocaleTimeString('nl-NL'))}catch(e){cloudStatusMsg('opslaan fout: '+e.message)}}
-async function cloudPull(){try{let s=await validCloudSession();if(!s){await cloudLogin();s=await validCloudSession()}if(!s)return;let c=s.config||await cloudConfig();let r=await fetch(c.url+'/rest/v1/planner_data?select=data,updated_at&user_id=eq.'+s.user.id,{headers:{apikey:c.anonKey,Authorization:'Bearer '+s.access_token}});let rows=await r.json();if(!r.ok)throw new Error(JSON.stringify(rows));if(rows&&rows[0]&&rows[0].data){data=rows[0].data;['planning','uren','materiaal','leveranciers','materialen','vrijedagen','projecten','uitgaven','klanten','klantBetalingen','werkboek','voorraad','medewerkers','kmRegistraties','kmLocaties','offertes','facturen','notities'].forEach(k=>{if(!Array.isArray(data[k]))data[k]=[]});await gioSaveIndexedDB();save();render();cloudStatusMsg('laatste gegevens opgehaald — '+data.uren.length+' urenregistraties')}else cloudStatusMsg('nog geen clouddata gevonden')}catch(e){cloudStatusMsg('ophalen fout: '+e.message)}}
+// The previous account dataset remains a separate backup. Do not write to planner_data
+// or import it silently: use the guarded master endpoint for both cloud buttons.
+async function cloudPush(){if(typeof window.gioCloudPush!=='function'){cloudStatusMsg('Cloud Sync laden…');return false}return window.gioCloudPush()}
+async function cloudPull(){if(typeof window.gioCloudPull!=='function'){cloudStatusMsg('Cloud Sync laden…');return false}return window.gioCloudPull()}
 function downloadBackup(){let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='GIO_Business_Planner_PRO_Backup_'+today()+'.json';a.click();URL.revokeObjectURL(a.href)}
 const gioOldShow=show;show=function(id,btn){gioOldShow(id,btn||document.querySelector(`nav button[onclick*="${id}"]`)||document.querySelector('nav button'));if(id==='projectkaartpro')renderProjectkaartPro();if(id==='betalingen')renderBetalingen();if(id==='cloud')renderCloud()}
 const gioOldRender=render;render=function(){gioOldRender();fillProSelects();renderProjectkaartPro();renderBetalingen();renderProjectClock(); if(document.getElementById('kNogOntvangen')) kNogOntvangen.innerText=euro((data.projecten||[]).reduce((s,p)=>s+Math.max(0,financeTotals(p.naam).openMateriaal),0));}
