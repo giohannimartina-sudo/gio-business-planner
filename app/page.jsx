@@ -189,7 +189,7 @@ export default function Home() {
 
     const cloudPro=document.createElement('script');
     cloudPro.id='gio-cloud-sync-pro-js';
-    cloudPro.src='/gio-cloud-sync-pro.js?v=040';
+    cloudPro.src='/gio-cloud-sync-pro.js?v=041';
     cloudPro.defer=true;
     doc.body.appendChild(cloudPro);
 
