@@ -82,7 +82,7 @@ export default function Home() {
 
     const offers = doc.createElement('script');
     offers.id = 'gio-offers-pro-js';
-    offers.src = '/gio-offers-pro.js?v=037';
+    offers.src = '/gio-offers-pro.js?v=038';
     offers.defer = true;
     doc.body.appendChild(offers);
 
@@ -211,7 +211,7 @@ export default function Home() {
       if (doc.getElementById('gio-gmartina-documents-pro-js')) return;
       const gm = doc.createElement('script');
       gm.id = 'gio-gmartina-documents-pro-js';
-      gm.src = '/gio-gmartina-documents-pro.js?v=004';
+      gm.src = '/gio-gmartina-documents-pro.js?v=005';
       doc.body.appendChild(gm);
     }, 5600);
 

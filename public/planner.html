@@ -699,7 +699,7 @@ html[data-gio-theme="dark"] body{background:#080a0f!important;color:#f9fafb!impo
   </div>
 </div>
 
-<script src="/gio-factuur-template.js?v=002"></script>
+<script src="/gio-factuur-template.js?v=003"></script>
 <script>
 let data={planning:[],uren:[],materiaal:[],leveranciers:[],materialen:[],vrijedagen:[],projecten:[],uitgaven:[],klanten:[],klantBetalingen:[],activeClock:null};
 Object.defineProperty(window,'data',{configurable:true,get:()=>data,set:v=>{data=v}});
@@ -1258,36 +1258,20 @@ function gioRenderOfferDraftLines(){
  let rows=gioOfferDraftLines.map((x,i)=>`<tr><td>${gioEsc(x.omschrijving)}</td><td class="num">${Number(x.aantal).toFixed(2)}</td><td>${gioEsc(x.eenheid)}</td><td class="num">${euro(x.tarief)}</td><td class="num">${x.btw}%</td><td class="num">${euro(gioOfferLineTotal(x))}</td><td class="gioOfferLineActions"><button class="editBtn gioIconEdit" onclick="gioOfferEditLine(${i})" title="Wijzigen" aria-label="Wijzigen">✏️</button> <button class="del" onclick="gioOfferDeleteLine(${i})">🗑️</button></td></tr>`).join('');
  box.innerHTML=`<div style="overflow:auto"><table class="gioOfferLineTable"><thead><tr><th>Beschrijving</th><th>Aantal</th><th>Eenheid</th><th>Tarief</th><th>BTW</th><th>Totaal</th><th>Actie</th></tr></thead><tbody>${rows||'<tr><td colspan="7">Nog geen offerteregels.</td></tr>'}</tbody></table></div>`;
 }
-function gioOfferVisibleLines(){
- return gioOfferDraftLines.filter(x=>{
-  let t=String(x.omschrijving||'').toLowerCase();
-  if(!offShowHours.checked&&(t.includes('arbeid')||x.eenheid==='Uur'))return false;
-  if(!offShowMaterial.checked&&t.includes('materiaal'))return false;
-  if(!offShowKm.checked&&(t.includes('km')||x.eenheid==='km'))return false;
-  return true;
- });
+function gioOfferDocument(options={}){
+ return window.gioInvoiceTemplate.compileOffer(gioOfferCollect(),data,{...options,client:gioOfferClient().data});
 }
 function gioRenderOfferPreview(){
- if(!document.getElementById('gioOfferPreview'))return;
- let cl=gioOfferClient(),lines=gioOfferVisibleLines(),tot=gioOfferTotals();
- let date=offDatum.value||today(),valid=offGeldigTot.value||gioOfferDatePlus(30),nr=offNr.value||gioOfferNextNumber();
- let lineHtml=offShowDetails.checked?lines.map(x=>`<tr><td>${gioEsc(x.omschrijving)}</td><td class="num">${Number(x.aantal).toFixed(2)}</td><td>${gioEsc(x.eenheid)}</td><td class="num">${euro(x.tarief)}</td><td class="num">${x.btw}%</td><td class="num">${euro(gioOfferLineTotal(x))}</td></tr>`).join(''):`<tr><td>Werkzaamheden volgens omschrijving</td><td class="num">1,00</td><td>Post</td><td class="num">${euro(tot.sub)}</td><td class="num">div.</td><td class="num">${euro(tot.sub)}</td></tr>`;
- gioOfferPreview.innerHTML=`<div class="gioOfferPaper" id="gioOfferPrintable">
-  <div class="gioOfferTop">
-   <div><img src="/gio-factuur-logo.png" class="gioOfferLogo" onerror="this.style.display='none'"><h1 class="gioOfferTitle">OFFERTE</h1><b>GIO Klus Baas</b><br>info@gioklusbaas.nl<br>KvK: nog in te vullen<br>BTW: nog in te vullen</div>
-   <div class="gioOfferMeta"><b>Offertenummer:</b> ${gioEsc(nr)}<br><b>Offertedatum:</b> ${formatDateNL(date)}<br><b>Geldig tot:</b> ${formatDateNL(valid)}<br><b>Project:</b> ${gioEsc(offProject.value||'')}<br><b>Status:</b> ${gioEsc(offStatus.value||'Concept')}</div>
-  </div>
-  <div class="gioOfferClientGrid">
-   <div class="gioOfferBox"><b>Offerte voor</b><br><br><b>${gioEsc(cl.name)}</b><br>${gioEsc(cl.data.adres||'')}<br>${gioEsc(cl.data.postcode||'')} ${gioEsc(cl.data.plaats||'')}<br>${gioEsc(cl.data.email||'')}${cl.data.kvk?'<br>KvK: '+gioEsc(cl.data.kvk):''}${cl.data.btw?'<br>BTW: '+gioEsc(cl.data.btw):''}</div>
-   <div class="gioOfferBox"><b>Project</b><br><br>${gioEsc(offProject.value||'')}<br>${gioEsc(offType.value||'')}</div>
-  </div>
-  ${offShowNotes.checked?`<div class="gioOfferTextBlock"><b>Informatie over de opdracht</b><br><br>${gioEsc(offOmschrijving.value||'').replace(/\n/g,'<br>')}<br><br>${gioEsc(offVoorwaarden.value||'').replace(/\n/g,'<br>')}</div>`:''}
-  <table class="gioOfferTable"><thead><tr><th>Beschrijving</th><th class="num">Aantal</th><th>Eenheid</th><th class="num">Tarief</th><th class="num">BTW</th><th class="num">Totaal</th></tr></thead><tbody>${lineHtml||'<tr><td colspan="6">Nog geen regels toegevoegd.</td></tr>'}</tbody></table>
-  <table class="gioOfferTotals"><tr><td>Bedrag excl. BTW</td><td class="num">${euro(tot.sub)}</td></tr><tr><td>BTW</td><td class="num">${euro(tot.vat)}</td></tr><tr class="grand"><td>Totaalbedrag</td><td class="num">${euro(tot.total)}</td></tr></table>
-  <div class="gioOfferSign"><div class="gioOfferSignBox">Plaats en datum:</div><div class="gioOfferSignBox">Handtekening voor akkoord:</div></div>
-  <div style="margin-top:28px"><b>GIO Klus Baas</b><br>Contact: info@gioklusbaas.nl<br>Bankgegevens, KvK, BTW en telefoon worden later aangevuld.</div>
-  <div class="gioOfferFooter"><span>GIO Klus Baas</span><span>info@gioklusbaas.nl</span><span>Offerte ${gioEsc(nr)}</span></div>
- </div>`;
+ const box=document.getElementById('gioOfferPreview');
+ if(!box||!window.gioInvoiceTemplate?.compileOffer)return;
+ let frame=document.getElementById('gioOfferDocumentPreview');
+ if(!frame){
+  frame=document.createElement('iframe');frame.id='gioOfferDocumentPreview';frame.title='Offerte A4 voorbeeld';
+  frame.style.cssText='display:block;width:100%;max-width:794px;min-height:600px;margin:0 auto;background:white;border:0;box-shadow:0 15px 45px rgba(0,0,0,.2)';
+  frame.onload=()=>{try{const doc=frame.contentDocument;if(!doc?.body)return;const fit=()=>{frame.style.height=Math.max(frame.clientWidth*297/210,doc.body.scrollHeight)+'px'};fit();if(typeof ResizeObserver==='function'){frame.gioObserver?.disconnect();frame.gioObserver=new ResizeObserver(fit);frame.gioObserver.observe(doc.body)}}catch(e){}};
+  box.replaceChildren(frame);
+ }
+ const html=gioOfferDocument();if(frame.srcdoc!==html)frame.srcdoc=html;
 }
 function gioOfferCollect(){
  let t=gioOfferTotals();
@@ -1333,14 +1317,8 @@ function gioAcceptOffer(i){
  o.status='Geaccepteerd';save();render();gioRenderOffertes();alert('Offerte omgezet naar project.');
 }
 function gioOfferPrint(){
- gioRenderOfferPreview();
- const el=document.getElementById('gioOfferPrintable');if(!el)return;
- const css=[...document.querySelectorAll('style')].map(x=>x.textContent).join('\n');
- const win=window.open('','_blank','width=900,height=1100');
- if(!win){alert('Sta pop-ups toe om de offerte als PDF/print te openen.');return}
- win.document.open();
- win.document.write('<!doctype html><html><head><meta charset="utf-8"><title>'+(offNr.value||'Offerte')+'</title><style>'+css+'</style></head><body>'+el.outerHTML+'<script>window.onload=()=>setTimeout(()=>window.print(),250)<\/script></body></html>');
- win.document.close();
+ if(!window.gioInvoiceTemplate?.compileOffer){alert('Offertesjabloon wordt geladen. Probeer het opnieuw.');return}
+ window.gioInvoiceTemplate.show(gioOfferDocument());
 }
 function gioOfferExportCSV(){
  let o=gioOfferCollect(),rows=[['OFFERTE'],['Offertenummer',o.nr],['Klant',o.klant],['Project',o.project],['Datum',o.datum],['Geldig tot',o.geldigTot],[],['Beschrijving','Aantal','Eenheid','Tarief','BTW %','Totaal']];
@@ -1348,12 +1326,18 @@ function gioOfferExportCSV(){
  rows.push([],['Bedrag excl. BTW',o.subtotaal],['BTW',o.btw],['Totaalbedrag',o.bedrag]);
  downloadCSV(rows,'Offerte_'+o.nr+'_'+o.project+'.csv');
 }
-function gioOfferDownloadHTML(){
- gioRenderOfferPreview();const el=document.getElementById('gioOfferPrintable');if(!el)return;
- const css=[...document.querySelectorAll('style')].map(x=>x.textContent).join('\n');
- const doc='<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+(offNr.value||'Offerte')+'</title><style>'+css+'</style></head><body>'+el.outerHTML+'</body></html>';
+async function gioOfferDownloadHTML(){
+ if(!window.gioInvoiceTemplate?.compileOffer){alert('Offertesjabloon wordt geladen. Probeer het opnieuw.');return}
+ const filename=(offNr.value||'offerte')+'.html';
+ // Freeze the current quote before fetching the embedded logo for offline use.
+ let doc=gioOfferDocument();
+ try{
+  const response=await fetch(window.gioInvoiceTemplate.logo);if(!response.ok)throw Error('Logo');
+  const blob=await response.blob();const logo=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob)});
+  doc=doc.replace('src="'+window.gioInvoiceTemplate.logo+'"','src="'+logo+'"');
+ }catch(e){alert('Het logo kon niet worden ingesloten. Het HTML-bestand gebruikt de online afbeelding.')}
  const blob=new Blob([doc],{type:'text/html;charset=utf-8'});
- const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(offNr.value||'offerte')+'.html';a.click();URL.revokeObjectURL(a.href);
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
 function gioOfferEmail(){
  let cl=gioOfferClient(),o=gioOfferCollect();

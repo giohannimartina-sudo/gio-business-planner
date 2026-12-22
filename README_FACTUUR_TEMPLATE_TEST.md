@@ -15,3 +15,10 @@ Browser-PDF test in tests/check_factuur.py vereist Chromium, Playwright, PyMuPDF
 - Een afgesproken offerte wordt als momentopname opgeslagen bij de factuur. Latere wijzigingen van de offerte veranderen de factuur niet. Niet gekozen opties zijn niet automatisch in rekening gebracht. Verborgen offerte-informatie wordt samengevat per btw-tarief; materiële specificaties worden niet dubbel belast.
 - Print: A4 behoudt witruimte, laat lange tekst doorlopen, herhaalt de tabelkop en zet de betalingsvoorwaarden op een nieuwe pagina.
 - Test: `node tests/check_offerte_factuur.cjs` en `node tests/check_factuur.cjs`. De daadwerkelijke browser/Android-PDF moet nog worden gecontroleerd; de lokale Chromium-binary ontbreekt.
+
+## 22-12-2026 — offertesjabloon
+- Beide offertesystemen gebruiken hetzelfde G MARTINA-logo, A4-documentstijlen en vierkolommige tabel als de factuur. Offertenummer, datum, geldigheid, project, regels, totale prijs, voorwaarden en akkoordvelden blijven aanwezig.
+- Gewone offerte: live voorbeeld in een geïsoleerd document, PDF/Print en HTML-download gebruiken dezelfde documentgenerator. HTML-download bevat het logo offline indien het logo kon worden opgehaald.
+- Offerte PRO: opgeslagen en conceptoffertes gebruiken hetzelfde document; de late oude printoverride is verwijderd. Bestaande regels, btw, verborgen details, opties, materiaalspecificatie en foto behouden hun betekenis. Opties en losse specificaties worden niet dubbel belast.
+- Tests: `node tests/check_offerte_layout.cjs`, `node tests/check_factuur.cjs`, `node tests/check_offerte_factuur.cjs` geslaagd. Browser-PDF-test `python tests/check_offerte_layout.py` voorbereid, nog niet uitvoerbaar omdat Chromium ontbreekt; controleer één A4 en lange offertes op de testversie vóór livegang.
+- Geen wijziging in database, menu of cloudlogica. Publicatie uitsluitend op de afzonderlijke testbranch na bevestiging.
