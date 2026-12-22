@@ -699,7 +699,7 @@ html[data-gio-theme="dark"] body{background:#080a0f!important;color:#f9fafb!impo
   </div>
 </div>
 
-<script src="/gio-factuur-template.js?v=001"></script>
+<script src="/gio-factuur-template.js?v=002"></script>
 <script>
 let data={planning:[],uren:[],materiaal:[],leveranciers:[],materialen:[],vrijedagen:[],projecten:[],uitgaven:[],klanten:[],klantBetalingen:[],activeClock:null};
 Object.defineProperty(window,'data',{configurable:true,get:()=>data,set:v=>{data=v}});
@@ -1323,7 +1323,7 @@ function gioDeleteOffer(i){
 }
 function gioRenderOffertes(){
  let box=document.getElementById('gioOfferteList');if(!box)return;
- box.innerHTML=(data.offertes||[]).map((o,i)=>`<tr><td>${gioEsc(o.nr||'')}</td><td>${gioEsc(o.klant||'')}</td><td>${gioEsc(o.project||'')}</td><td>${formatDateNL(o.datum||'')}</td><td>${gioEsc(o.status||'Concept')}</td><td>${euro(o.bedrag||0)}</td><td><button class="editBtn gioIconEdit" onclick="gioOfferLoad(${i})" title="Wijzigen" aria-label="Wijzigen">✏️</button> <button class="btn2" onclick="gioOfferDuplicate(${i})">📋 Dupliceren</button> <button class="btn2" onclick="gioAcceptOffer(${i})">✔ Naar project</button> <button class="del" onclick="gioDeleteOffer(${i})">🗑️</button></td></tr>`).join('');
+ box.innerHTML=(data.offertes||[]).map((o,i)=>`<tr><td>${gioEsc(o.nr||'')}</td><td>${gioEsc(o.klant||'')}</td><td>${gioEsc(o.project||'')}</td><td>${formatDateNL(o.datum||'')}</td><td>${gioEsc(o.status||'Concept')}</td><td>${euro(o.bedrag||0)}</td><td><button class="editBtn gioIconEdit" onclick="gioOfferLoad(${i})" title="Wijzigen" aria-label="Wijzigen">✏️</button> <button class="btn2" onclick="gioOfferDuplicate(${i})">📋 Dupliceren</button> <button class="btn2" onclick="gioAcceptOffer(${i})">✔ Naar project</button> <button class="btn2" onclick="gioInvoiceFromOfferIndex(${i})">🧾 Naar factuur</button> <button class="del" onclick="gioDeleteOffer(${i})">🗑️</button></td></tr>`).join('');
 }
 function gioAcceptOffer(i){
  let o=data.offertes[i];if(!o)return;

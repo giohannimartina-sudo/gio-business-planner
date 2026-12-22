@@ -82,13 +82,13 @@ export default function Home() {
 
     const offers = doc.createElement('script');
     offers.id = 'gio-offers-pro-js';
-    offers.src = '/gio-offers-pro.js?v=032';
+    offers.src = '/gio-offers-pro.js?v=037';
     offers.defer = true;
     doc.body.appendChild(offers);
 
     const invoices = doc.createElement('script');
     invoices.id = 'gio-invoices-pro-js';
-    invoices.src = '/gio-invoices-pro.js?v=036';
+    invoices.src = '/gio-invoices-pro.js?v=037';
     invoices.defer = true;
     doc.body.appendChild(invoices);
 
