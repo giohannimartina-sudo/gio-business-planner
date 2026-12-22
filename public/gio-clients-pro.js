@@ -66,6 +66,7 @@ function inject(){
           <div id="gioClientDocuments"></div>
         </div>
         <div class="gioClientBox"><h3>Geschiedenis</h3><div id="gioClientHistory"></div></div>
+        <div class="gioClientBox"><h3>Notities en gekoppelde offertes</h3><div id="gioClientNotes"></div></div>
       </div>
     </div>`;
   main.appendChild(s);
@@ -113,8 +114,14 @@ function renderDetail(k){
   const projectHistory=(data.projecten||[]).filter(p=>p.klant===k.naam).map(p=>({tijd:p.start||'',actie:'Project: '+(p.naam||'')}));
   const planHistory=(data.planning||[]).filter(p=>p.klant===k.naam).map(p=>({tijd:p.datum||'',actie:'Planning: '+(p.project||'')}));
   const all=[...k.historie,...projectHistory,...planHistory].sort((a,b)=>String(b.tijd).localeCompare(String(a.tijd))).slice(0,30);
+  const notes=(data.werkboek||[]).map((n,i)=>({n,i})).filter(({n})=>n.klant===k.naam&&(n.type||n.soort||'Notitie')==='Notitie');
+  const quotes=data.offertes||[];
+  $('gioClientNotes').innerHTML=notes.length?notes.map(({n,i})=>{const links=n.id==null?[]:quotes.filter(o=>o.klant===k.naam&&String(o.notitieId||'')===String(n.id));return `<div class="gioClientDoc"><span><b>${esc(n.titel||'Notitie')}</b><br><span style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(n.tekst||'')}</span>${links.length?'<br><small>Offerte: '+links.map(o=>`<button class="btn2" onclick="gioClientOpenQuote(${quotes.indexOf(o)})">${esc(o.nummer||o.nr)}</button>`).join(' ')+'</small>':''}</span><button class="btn2" onclick="gioClientOpenNote(${i})">Open notitie</button></div>`}).join(''):'Nog geen klantnotities.';
   $('gioClientHistory').innerHTML=all.length?all.map(h=>`<div class="gioClientHistory"><b>${esc(h.actie)}</b><br><small>${esc(h.tijd)}</small></div>`).join(''):'Nog geen geschiedenis.';
 }
+window.gioClientNotesForCustomer=i=>{const k=(data.klanten||[])[i];if(!k)return;ensure();if(typeof window.gioApprovedGo==='function')window.gioApprovedGo('klantenpro');else show('klantenpro',document.querySelector('aside nav button'));window.gioClientsInit?.();window.gioOpenClient(String(k.klantNr||k.id||k.naam));$('gioClientNotes')?.scrollIntoView({behavior:'smooth',block:'center'})};
+window.gioClientOpenQuote=i=>{const k=selected(),o=(data.offertes||[])[i];if(!k||!o||o.klant!==k.naam)return;const pro=o.id!=null&&typeof window.gioEditOffer==='function';const page=pro?'offertespro':'offertes';if(typeof window.gioApprovedGo==='function')window.gioApprovedGo(page);else show(page,document.querySelector('aside nav button'));if(pro){window.gioOffersInit?.();window.gioEditOffer(o.id)}else window.gioOfferLoad?.(i)};
+window.gioClientOpenNote=i=>{const k=selected(),n=(data.werkboek||[])[i];if(!k||!n||n.klant!==k.naam)return;if(typeof window.gioWbEdit!=='function'){alert('Werkboek PRO wordt geladen. Probeer het opnieuw.');return}if(typeof window.gioApprovedGo==='function')window.gioApprovedGo('werkboekpro');else show('werkboekpro',document.querySelector('aside nav button'));window.gioWbInit?.();window.gioWbEdit(n.id)};
 window.gioAddClientContact=()=>{const k=selected();if(!k)return;const naam=$('gioContactName').value.trim();if(!naam){alert('Vul naam in');return}k.contactpersonen.push({id:uid(),naam,telefoon:$('gioContactPhone').value.trim(),email:$('gioContactEmail').value.trim()});k.historie.unshift({tijd:new Date().toISOString(),actie:'Contactpersoon toegevoegd: '+naam});save();['gioContactName','gioContactPhone','gioContactEmail'].forEach(id=>$(id).value='');renderDetail(k)}
 window.gioDeleteClientContact=i=>{const k=selected();if(!k||!confirm('Contactpersoon verwijderen?'))return;k.contactpersonen.splice(i,1);save();renderDetail(k)}
 window.gioAddClientAddress=()=>{const k=selected();if(!k)return;const adres=$('gioAddressStreet').value.trim();if(!adres){alert('Vul adres in');return}k.adressen.push({id:uid(),label:$('gioAddressLabel').value.trim(),adres,postcode:$('gioAddressZip').value.trim(),plaats:$('gioAddressCity').value.trim()});k.historie.unshift({tijd:new Date().toISOString(),actie:'Adres toegevoegd'});save();['gioAddressLabel','gioAddressStreet','gioAddressZip','gioAddressCity'].forEach(id=>$(id).value='');renderDetail(k)}

@@ -64,7 +64,7 @@ export default function Home() {
 
     const clients = doc.createElement('script');
     clients.id = 'gio-clients-pro-js';
-    clients.src = '/gio-clients-pro.js?v=032';
+    clients.src = '/gio-clients-pro.js?v=033';
     clients.defer = true;
     doc.body.appendChild(clients);
 
@@ -82,13 +82,13 @@ export default function Home() {
 
     const offers = doc.createElement('script');
     offers.id = 'gio-offers-pro-js';
-    offers.src = '/gio-offers-pro.js?v=038';
+    offers.src = '/gio-offers-pro.js?v=039';
     offers.defer = true;
     doc.body.appendChild(offers);
 
     const invoices = doc.createElement('script');
     invoices.id = 'gio-invoices-pro-js';
-    invoices.src = '/gio-invoices-pro.js?v=037';
+    invoices.src = '/gio-invoices-pro.js?v=038';
     invoices.defer = true;
     doc.body.appendChild(invoices);
 
@@ -211,7 +211,7 @@ export default function Home() {
       if (doc.getElementById('gio-gmartina-documents-pro-js')) return;
       const gm = doc.createElement('script');
       gm.id = 'gio-gmartina-documents-pro-js';
-      gm.src = '/gio-gmartina-documents-pro.js?v=005';
+      gm.src = '/gio-gmartina-documents-pro.js?v=006';
       doc.body.appendChild(gm);
     }, 5600);
 

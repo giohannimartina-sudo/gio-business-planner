@@ -104,6 +104,8 @@ html[data-gio-theme="dark"] body{background:#080a0f!important;color:#f9fafb!impo
 /* === OFFERTE PRO === */
 .gioOfferLayout{display:grid;grid-template-columns:minmax(360px,520px) minmax(620px,1fr);gap:18px;align-items:start}
 .gioOfferEditor{min-width:0}
+.gioExtToggle{display:flex;align-items:center;gap:8px;font-weight:700;margin-bottom:12px}.gioExtToggle input{width:auto}.gioExtTabs{display:flex;gap:8px;margin:10px 0}.gioExtTabs .active{border:2px solid #cba333}.gioExtRow{padding:10px 0;border-bottom:1px solid #7775}.gioExtFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(106px,1fr));gap:8px}.gioExtHelp{font-size:12px;opacity:.8;margin:8px 0 12px}.gioExtRow input,.gioExtRow textarea,.gioExtRow select{width:100%;min-width:0}.gioExtRow label{display:block}.gioExtRow .del{margin-top:8px}[data-ext][hidden],#gioOfferSimpleFields[hidden],#gioProSimpleFields[hidden]{display:none!important}
+
 .gioOfferPreviewWrap{position:sticky;top:12px;min-width:0;overflow:auto}
 .gioOfferPaper{width:794px;min-height:1123px;background:#fff!important;color:#111!important;margin:0 auto;padding:52px 54px 76px;box-sizing:border-box;box-shadow:0 15px 45px rgba(0,0,0,.25);font-family:Arial,Helvetica,sans-serif;font-size:13px;position:relative}
 .gioOfferPaper *{color:#111!important;box-sizing:border-box}
@@ -533,7 +535,7 @@ html[data-gio-theme="dark"] body{background:#080a0f!important;color:#f9fafb!impo
    <div class="card">
     <h2>Offertegegevens</h2>
     <div class="row">
-     <div><label>Klant</label><select id="offKlant" onchange="gioRenderOfferPreview()"></select></div>
+     <div><label>Klant</label><select id="offKlant" onchange="window.gioLegacyExtendedEditor?.clientChanged();gioRenderOfferPreview()"></select></div>
      <div><label>Projectnaam</label><input id="offProject" placeholder="Bijv. Washok renovatie" oninput="gioRenderOfferPreview()"></div>
      <div><label>Soort klus</label><input id="offType" placeholder="Bijv. renovatie" oninput="gioRenderOfferPreview()"></div>
     </div>
@@ -551,7 +553,8 @@ html[data-gio-theme="dark"] body{background:#080a0f!important;color:#f9fafb!impo
 
    <div class="card">
     <h2>Offerte-regels</h2>
-    <div class="row">
+    <div id="gioLegacyExtendedRoot"></div>
+    <div id="gioOfferSimpleFields"><div class="row">
      <div><label>Beschrijving</label><input id="offRegelOmschrijving" placeholder="Arbeid, materiaal, km-vergoeding..."></div>
      <div><label>Aantal</label><input id="offRegelAantal" type="number" step="0.01" value="1"></div>
      <div><label>Eenheid</label><select id="offRegelEenheid"><option>n.v.t.</option><option>Stuk</option><option>Uur</option><option>Post</option><option>Meter</option><option>m²</option><option>km</option></select></div>
@@ -560,7 +563,7 @@ html[data-gio-theme="dark"] body{background:#080a0f!important;color:#f9fafb!impo
     </div>
     <button class="btn" onclick="gioOfferAddLine()">➕ Regel toevoegen</button>
     <button class="btn2" onclick="gioOfferAddSuggestedLines()">🤖 Arbeid, materiaal en KM voorstellen</button>
-    <div id="gioOfferDraftLines" style="margin-top:12px"></div>
+    <div id="gioOfferDraftLines" style="margin-top:12px"></div></div>
    </div>
 
    <div class="card">
@@ -699,7 +702,8 @@ html[data-gio-theme="dark"] body{background:#080a0f!important;color:#f9fafb!impo
   </div>
 </div>
 
-<script src="/gio-factuur-template.js?v=003"></script>
+<script src="/gio-offerte-uitgebreid.js?v=001"></script>
+<script src="/gio-factuur-template.js?v=004"></script>
 <script>
 let data={planning:[],uren:[],materiaal:[],leveranciers:[],materialen:[],vrijedagen:[],projecten:[],uitgaven:[],klanten:[],klantBetalingen:[],activeClock:null};
 Object.defineProperty(window,'data',{configurable:true,get:()=>data,set:v=>{data=v}});
@@ -956,11 +960,12 @@ function addKlant(){
  if(document.getElementById('klantBtw'))klantBtw.value='';
  save();render();
 }
+function gioOpenCustomerNotes(i){if(typeof window.gioClientNotesForCustomer==='function')window.gioClientNotesForCustomer(i);else alert('Klantenboek wordt geladen. Probeer het opnieuw.')}
 function renderKlanten(){
  if(!document.getElementById('klantenList'))return;
  if(!data.klanten)data.klanten=[];
  klantenDatalist.innerHTML=data.klanten.map(k=>`<option value="${k.naam}">`).join('');
- klantenList.innerHTML=data.klanten.map((k,i)=>`<tr><td>${k.klantNr}</td><td>${k.naam}</td><td>${k.type||'Privé'}</td><td>${k.adres||'-'} ${k.postcode||''}</td><td>${k.plaats||'-'}</td><td>${k.telefoon||'-'}</td><td>${k.email||'-'}</td><td>${k.kvk||'-'}</td><td><button class="del" onclick="del('klanten',${i})">🗑️</button></td></tr>`).join('');
+ klantenList.innerHTML=data.klanten.map((k,i)=>`<tr><td>${k.klantNr}</td><td>${k.naam}</td><td>${k.type||'Privé'}</td><td>${k.adres||'-'} ${k.postcode||''}</td><td>${k.plaats||'-'}</td><td>${k.telefoon||'-'}</td><td>${k.email||'-'}</td><td>${k.kvk||'-'}</td><td><button class="btn2" onclick="gioOpenCustomerNotes(${i})" title="Klantnotities">📝 Notities</button> <button class="del" onclick="del('klanten',${i})">🗑️</button></td></tr>`).join('');
 }
 
 
@@ -1186,7 +1191,8 @@ function gioSaveInvoiceRecord(){gioEnsureV2();let p=gioInvProject.value,t=gioInv
 function renderGioFactuurHistorie(){let box=document.getElementById('gioFactuurHistorie');if(!box)return;box.innerHTML=(data.facturen||[]).map(f=>`<tr><td>${gioEsc(f.factuurnummer)}</td><td>${gioEsc(f.project)}</td><td>${formatDateNL(f.datum)}</td><td>${gioEsc(f.status||'Concept')}</td><td>${euro(f.totaal)}</td><td>${euro(f.open)}</td></tr>`).join('')}
 
 let gioOfferDraftLines=[];
-let gioOfferEditIndex=-1;
+let gioOfferEditIndex=-1,gioOfferEditKey='';
+function gioLegacyOfferKey(o){return o?.id!=null&&String(o.id)!==''?'id:'+String(o.id):'nr:'+String(o?.nummer||o?.nr||'')}
 
 function gioOfferNextNumber(){
  gioEnsureV2();
@@ -1258,6 +1264,12 @@ function gioRenderOfferDraftLines(){
  let rows=gioOfferDraftLines.map((x,i)=>`<tr><td>${gioEsc(x.omschrijving)}</td><td class="num">${Number(x.aantal).toFixed(2)}</td><td>${gioEsc(x.eenheid)}</td><td class="num">${euro(x.tarief)}</td><td class="num">${x.btw}%</td><td class="num">${euro(gioOfferLineTotal(x))}</td><td class="gioOfferLineActions"><button class="editBtn gioIconEdit" onclick="gioOfferEditLine(${i})" title="Wijzigen" aria-label="Wijzigen">✏️</button> <button class="del" onclick="gioOfferDeleteLine(${i})">🗑️</button></td></tr>`).join('');
  box.innerHTML=`<div style="overflow:auto"><table class="gioOfferLineTable"><thead><tr><th>Beschrijving</th><th>Aantal</th><th>Eenheid</th><th>Tarief</th><th>BTW</th><th>Totaal</th><th>Actie</th></tr></thead><tbody>${rows||'<tr><td colspan="7">Nog geen offerteregels.</td></tr>'}</tbody></table></div>`;
 }
+function gioInitExtendedLegacy(){
+ if(window.gioLegacyExtendedEditor||!window.gioExtendedOffer)return;
+ const root=document.getElementById('gioLegacyExtendedRoot'),simple=document.getElementById('gioOfferSimpleFields');if(!root||!simple)return;
+ window.gioLegacyExtendedEditor=window.gioExtendedOffer.attach(root,{simple,priceKey:'tarief',lines:()=>gioOfferDraftLines,context:()=>data,client:()=>offKlant.value,changed:()=>{gioRenderOfferDraftLines();gioRenderOfferPreview()}});
+ window.gioLegacyExtendedEditor.set();
+}
 function gioOfferDocument(options={}){
  return window.gioInvoiceTemplate.compileOffer(gioOfferCollect(),data,{...options,client:gioOfferClient().data});
 }
@@ -1275,30 +1287,35 @@ function gioRenderOfferPreview(){
 }
 function gioOfferCollect(){
  let t=gioOfferTotals();
- return {nr:offNr.value||gioOfferNextNumber(),klant:offKlant.value,project:offProject.value,type:offType.value,status:offStatus.value||'Concept',datum:offDatum.value||today(),geldigTot:offGeldigTot.value||gioOfferDatePlus(30),omschrijving:offOmschrijving.value,voorwaarden:offVoorwaarden.value,regels:JSON.parse(JSON.stringify(gioOfferDraftLines)),bedrag:t.total,subtotaal:t.sub,btw:t.vat,zichtbaar:{details:offShowDetails.checked,uren:offShowHours.checked,materiaal:offShowMaterial.checked,km:offShowKm.checked,notities:offShowNotes.checked}};
+ return {nr:offNr.value||gioOfferNextNumber(),klant:offKlant.value,project:offProject.value,type:offType.value,status:offStatus.value||'Concept',datum:offDatum.value||today(),geldigTot:offGeldigTot.value||gioOfferDatePlus(30),omschrijving:offOmschrijving.value,voorwaarden:offVoorwaarden.value,regels:JSON.parse(JSON.stringify(gioOfferDraftLines)),...(window.gioLegacyExtendedEditor?{uitgewerkt:window.gioLegacyExtendedEditor.get()}:{}),bedrag:t.total,subtotaal:t.sub,btw:t.vat,zichtbaar:{details:offShowDetails.checked,uren:offShowHours.checked,materiaal:offShowMaterial.checked,km:offShowKm.checked,notities:offShowNotes.checked}};
 }
 function gioOfferSave(){
  gioEnsureV2();
  if(!offKlant.value){alert('Kies een klant.');return}
  if(!offProject.value.trim()){alert('Vul een projectnaam in.');return}
  if(!gioOfferDraftLines.length){alert('Voeg minimaal één offerteregel toe.');return}
- let o=gioOfferCollect();
- if(gioOfferEditIndex>=0)data.offertes[gioOfferEditIndex]=o;else data.offertes.push(o);
- save();gioOfferEditIndex=-1;gioRenderOffertes();alert('Offerte opgeslagen in offertehistorie.');
+ if(gioOfferDraftLines.some(l=>!String(l.omschrijving||'').trim()||!(Number(l.aantal)>0)||!Number.isFinite(Number(l.tarief)))){alert('Controleer de omschrijving, hoeveelheid en tarieven van alle offerteregels.');return}
+ if(gioOfferEditKey){const matches=data.offertes.map((item,i)=>({item,i})).filter(x=>gioLegacyOfferKey(x.item)===gioOfferEditKey);if(matches.length!==1){alert('De offertehistorie is gewijzigd. Open de offerte opnieuw voordat je opslaat.');return}gioOfferEditIndex=matches[0].i;}
+ const previous=gioOfferEditIndex>=0?data.offertes[gioOfferEditIndex]:null;
+ let o={...(previous||{}),...gioOfferCollect()};
+ if(previous?.nummer){o.nummer=o.nr;o.inleiding=o.omschrijving;}
+ if(window.gioExtendedOffer){o.notitieId=window.gioExtendedOffer.linkNote(data,o,previous);if(o.uitgewerkt)delete o.uitgewerkt.notitieKeuze;}
+ if(gioOfferEditIndex>=0)data.offertes[gioOfferEditIndex]=o;else{data.offertes.push(o);gioOfferEditIndex=data.offertes.length-1;}
+ gioOfferEditKey=gioLegacyOfferKey(o);save();window.gioLegacyExtendedEditor?.set(o);gioRenderOffertes();alert('Offerte opgeslagen in offertehistorie.');
 }
 function gioOfferLoad(i){
  let o=data.offertes[i];if(!o)return;
- gioOfferEditIndex=i;offKlant.value=o.klant||'';offProject.value=o.project||'';offType.value=o.type||'';offNr.value=o.nr||'';offDatum.value=o.datum||today();offGeldigTot.value=o.geldigTot||gioOfferDatePlus(30);offStatus.value=o.status||'Concept';offOmschrijving.value=o.omschrijving||'';offVoorwaarden.value=o.voorwaarden||'';gioOfferDraftLines=JSON.parse(JSON.stringify(o.regels||[]));
+ gioOfferEditIndex=i;gioOfferEditKey=gioLegacyOfferKey(o);offKlant.value=o.klant||'';offProject.value=o.project||'';offType.value=o.type||'';offNr.value=o.nr||o.nummer||'';offDatum.value=o.datum||today();offGeldigTot.value=o.geldigTot||gioOfferDatePlus(30);offStatus.value=o.status||'Concept';offOmschrijving.value=o.omschrijving||o.inleiding||'';offVoorwaarden.value=o.voorwaarden||'';gioOfferDraftLines=JSON.parse(JSON.stringify(o.regels||[])).map(l=>({...l,tarief:l.tarief??l.prijs??0}));gioOfferDraftLines.forEach(l=>delete l.prijs);
  let z=o.zichtbaar||{};offShowDetails.checked=z.details!==false;offShowHours.checked=z.uren!==false;offShowMaterial.checked=z.materiaal!==false;offShowKm.checked=z.km!==false;offShowNotes.checked=z.notities!==false;
- gioRenderOfferDraftLines();gioRenderOfferPreview();window.scrollTo({top:0,behavior:'smooth'});
+ gioInitExtendedLegacy();window.gioLegacyExtendedEditor?.set(o);gioRenderOfferDraftLines();gioRenderOfferPreview();window.scrollTo({top:0,behavior:'smooth'});
 }
 function gioOfferNew(){
- gioOfferEditIndex=-1;gioOfferDraftLines=[];offKlant.value='';offProject.value='';offType.value='';offNr.value=gioOfferNextNumber();offDatum.value=today();offGeldigTot.value=gioOfferDatePlus(30);offStatus.value='Concept';offOmschrijving.value='';offVoorwaarden.value='Deze offerte is 30 dagen geldig. Planning en uitvoering in overleg.';
- gioRenderOfferDraftLines();gioRenderOfferPreview();
+ gioOfferEditIndex=-1;gioOfferEditKey='';gioOfferDraftLines=[];offKlant.value='';offProject.value='';offType.value='';offNr.value=gioOfferNextNumber();offDatum.value=today();offGeldigTot.value=gioOfferDatePlus(30);offStatus.value='Concept';offOmschrijving.value='';offVoorwaarden.value='Deze offerte is 30 dagen geldig. Planning en uitvoering in overleg.';
+ gioInitExtendedLegacy();window.gioLegacyExtendedEditor?.set();gioRenderOfferDraftLines();gioRenderOfferPreview();
 }
 function gioOfferDuplicate(i){
  let o=data.offertes[i];if(!o)return;
- let copy=JSON.parse(JSON.stringify(o));copy.nr=gioOfferNextNumber();copy.status='Concept';copy.datum=today();copy.geldigTot=gioOfferDatePlus(30);data.offertes.push(copy);save();gioRenderOffertes();alert('Offerte gedupliceerd.');
+ let copy=JSON.parse(JSON.stringify(o));copy.nr=gioOfferNextNumber();delete copy.id;delete copy.nummer;copy.status='Concept';delete copy.notitieId;if(copy.uitgewerkt)delete copy.uitgewerkt.notitieKeuze;copy.datum=today();copy.geldigTot=gioOfferDatePlus(30);data.offertes.push(copy);save();gioRenderOffertes();alert('Offerte gedupliceerd.');
 }
 function gioDeleteOffer(i){
  let o=data.offertes[i];if(!o)return;
@@ -1329,13 +1346,7 @@ function gioOfferExportCSV(){
 async function gioOfferDownloadHTML(){
  if(!window.gioInvoiceTemplate?.compileOffer){alert('Offertesjabloon wordt geladen. Probeer het opnieuw.');return}
  const filename=(offNr.value||'offerte')+'.html';
- // Freeze the current quote before fetching the embedded logo for offline use.
- let doc=gioOfferDocument();
- try{
-  const response=await fetch(window.gioInvoiceTemplate.logo);if(!response.ok)throw Error('Logo');
-  const blob=await response.blob();const logo=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob)});
-  doc=doc.replace('src="'+window.gioInvoiceTemplate.logo+'"','src="'+logo+'"');
- }catch(e){alert('Het logo kon niet worden ingesloten. Het HTML-bestand gebruikt de online afbeelding.')}
+ const doc=gioOfferDocument();
  const blob=new Blob([doc],{type:'text/html;charset=utf-8'});
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
@@ -1346,7 +1357,7 @@ function gioOfferEmail(){
  location.href=`mailto:${cl.data.email||''}?subject=${subject}&body=${body}`;
 }
 function gioOfferInit(){
- gioEnsureV2();gioOfferFillClients();
+ gioEnsureV2();gioOfferFillClients();gioInitExtendedLegacy();
  if(!offNr.value)offNr.value=gioOfferNextNumber();
  if(!offDatum.value)offDatum.value=today();
  if(!offGeldigTot.value)offGeldigTot.value=gioOfferDatePlus(30);

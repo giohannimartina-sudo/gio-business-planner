@@ -33,14 +33,14 @@ function buildOfferSnapshot(o){
  for(const raw of o.regels){
   const aantal=Number(raw.aantal),prijs=Number(raw.prijs??raw.tarief),btw=Number(raw.btw);
   if(raw.aantal==null||raw.aantal===''||(raw.prijs??raw.tarief)==null||(raw.prijs??raw.tarief)===''||raw.btw==null||raw.btw===''||!Number.isFinite(aantal)||!Number.isFinite(prijs)||!Number.isFinite(btw)||!String(raw.omschrijving||'').trim())throw Error('Controleer de aantallen, tarieven, btw en omschrijvingen van de offerte.');
-  const omschrijving=String(raw.omschrijving),eenheid=String(raw.eenheid||''),lower=omschrijving.toLowerCase(),unit=eenheid.toLowerCase();
-  const hide=z.details===false||(z.uren===false&&(lower.includes('arbeid')||unit==='uur'))||(z.materiaal===false&&lower.includes('materiaal'))||(z.km===false&&(lower.includes('km')||unit==='km'));
+  const omschrijving=String(raw.omschrijving),eenheid=String(raw.eenheid||''),lower=omschrijving.toLowerCase(),unit=eenheid.toLowerCase(),categorie=window.gioExtendedOffer?.category(raw)||(['werk','materiaal','reis'].includes(raw.categorie)?raw.categorie:(lower.includes('materiaal')?'materiaal':lower.includes('km')||unit==='km'?'reis':'werk'));
+  const hide=z.details===false||(z.uren===false&&(lower.includes('arbeid')||unit==='uur'))||(z.materiaal===false&&categorie==='materiaal')||(z.km===false&&categorie==='reis');
   if(hide)hidden.set(btw,(hidden.get(btw)||0)+aantal*prijs);
-  else output.push({omschrijving,aantal,prijs,btw,eenheid});
+  else output.push({omschrijving,aantal,prijs,btw,eenheid,categorie});
  }
  for(const [btw,prijs] of hidden)output.push({omschrijving:'Werkzaamheden volgens offerte',aantal:1,prijs,btw,eenheid:'post'});
  const materialSpecs=z.details!==false&&z.materiaal!==false&&Array.isArray(o.materialen)?o.materialen.map(x=>({omschrijving:String(x.omschrijving||''),hoeveelheid:String(x.hoeveelheid||'')})): [];
- return {regels:output,snapshot:{nummer:offerNumber(o),klant:String(o.klant),project:String(o.project||''),titel:String(o.titel||''),werklocatie:String(o.werklocatie||''),werkduur:String(o.werkduur||''),materialen:materialSpecs},omschrijving:z.notities===false?'':String(o.inleiding??o.omschrijving??'')};
+ return {regels:output,snapshot:{nummer:offerNumber(o),klant:String(o.klant),project:String(o.project||''),titel:String(o.titel||''),werklocatie:String(o.werklocatie||''),werkduur:String(o.werkduur||''),materialen:materialSpecs,uitgewerkt:o.uitgewerkt?.actief===true&&z.details!==false?{actief:true,werkzaamheden:z.notities!==false&&z.uren!==false?String(o.uitgewerkt.werkzaamheden||''):'',materialen:z.notities!==false&&z.materiaal!==false?String(o.uitgewerkt.materialen||''):''}:null},omschrijving:z.notities===false?'':String(o.inleiding??o.omschrijving??'')};
 }
 function loadOffer(key,ask=true){
  const o=findOffer(key);
