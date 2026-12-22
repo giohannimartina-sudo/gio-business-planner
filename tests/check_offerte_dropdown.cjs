@@ -1,0 +1,13 @@
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+const planner=fs.readFileSync(path.join(process.env.GIO_PUBLIC_DIR||path.join(__dirname,'../public'),'planner.html'),'utf8');
+const html=planner.slice(planner.indexOf('id="gioOfferSimpleFields"'),planner.indexOf('id="gioOfferDraftLines"'));
+assert.match(html,/<select id="offRegelOmschrijving"/);
+for(const v of ['Arbeid','Materiaal','KM-vergoeding','__anders__'])assert(html.includes('value="'+v+'"'));
+let alerts=[],renders=0,focused=false;
+const c={offRegelOmschrijving:{value:''},offRegelVrij:{value:'',disabled:true,focus(){focused=true}},offRegelVrijWrap:{hidden:true},offRegelEenheid:{value:'n.v.t.'},offRegelAantal:{value:1},offRegelTarief:{value:0},offRegelBtw:{value:'21'},gioOfferDraftLines:[],alert:m=>alerts.push(m),gioRenderOfferDraftLines:()=>renders++,gioRenderOfferPreview:()=>renders++};
+vm.createContext(c);const a=planner.indexOf('function gioOfferDescriptionChanged()'),b=planner.indexOf('function gioOfferAddSuggestedLines()',a);assert(a>=0&&b>a);vm.runInContext(planner.slice(a,b),c);
+function add(choice,unit,amount,rate,btw,custom){c.offRegelOmschrijving.value=choice;c.offRegelTarief.value=rate;c.offRegelBtw.value=btw;c.gioOfferDescriptionChanged();assert.equal(c.offRegelEenheid.value,unit);assert.equal(c.offRegelTarief.value,rate);assert.equal(c.offRegelBtw.value,btw);c.offRegelAantal.value=amount;if(custom)c.offRegelVrij.value=custom;c.gioOfferAddLine();assert.equal(c.offRegelOmschrijving.value,'');assert.equal(c.offRegelVrij.value,'');assert.equal(c.offRegelVrijWrap.hidden,true);assert.equal(c.offRegelTarief.value,0);}
+add('Arbeid','Uur',8,65,'21');add('Materiaal','Stuk',1,1100,'9');add('KM-vergoeding','km',7,0.35,'21');add('__anders__','n.v.t.',1,25,'0','Extra afwerking');assert(focused);
+assert.equal(JSON.stringify(c.gioOfferDraftLines),JSON.stringify([{omschrijving:'Arbeid',aantal:8,eenheid:'Uur',tarief:65,btw:21},{omschrijving:'Materiaal',aantal:1,eenheid:'Stuk',tarief:1100,btw:9},{omschrijving:'KM-vergoeding',aantal:7,eenheid:'km',tarief:0.35,btw:21},{omschrijving:'Extra afwerking',aantal:1,eenheid:'n.v.t.',tarief:25,btw:0}]));
+assert.equal(renders,8);c.gioOfferAddLine();assert.equal(alerts.length,1);c.offRegelOmschrijving.value='__anders__';c.gioOfferDescriptionChanged();assert.equal(c.offRegelVrijWrap.hidden,false);assert.equal(c.offRegelVrij.disabled,false);c.gioOfferAddLine();assert.equal(alerts.length,2);assert.equal(c.gioOfferDraftLines.length,4);
+console.log('PASS: all description options, suggested editable units, custom text, preserved tariff and VAT, resets, validation and correct offer lines.');
