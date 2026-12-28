@@ -2,16 +2,55 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const KEYS=['uren','klanten','facturen','offertes','planning','uitgaven','materiaal','projecten','vrijedagen','kmRegistraties','klantBetalingen'];
-function getData(){const raw=localStorage.getItem('gioTestBetaald')||localStorage.getItem('gioBusinessPlannerData');if(raw){try{return JSON.parse(raw)}catch(e){}}return {}}
+// The localStorage cache is deliberately compact and omits large data URIs.
+// A complete export must start with the actual application object, never that cache.
+function getData(){const d=window.data;if(!d||!['klanten','projecten','uren'].every(k=>Array.isArray(d[k])))return null;return JSON.parse(JSON.stringify(d))}
+function missing(d){return ['projecten','materiaal','uitgaven'].reduce((n,k)=>n+(Array.isArray(d?.[k])?d[k].filter(x=>x&&x.pdfNaam&&!x.pdf).length:0),0)}
+// Only supplement a deliberately compacted large data URI. Every other field,
+// array position and non-empty document must exactly match the active snapshot.
+// Reject an older/different IndexedDB administration rather than merging it.
+function matchingFull(current,stored){let recovered=0;
+ function match(a,b){
+  if(a===b)return true;
+  if(a===''&&typeof b==='string'&&b.startsWith('data:')&&b.length>50000){recovered++;return true;}
+  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+  const ak=Object.keys(a),bk=Object.keys(b);if(ak.length!==bk.length)return false;
+  return ak.every(k=>Object.prototype.hasOwnProperty.call(b,k)&&match(a[k],b[k]));
+ }
+ return !!stored&&match(current,stored)&&recovered>0?recovered:0;
+}
 function counts(d){const c={};KEYS.forEach(k=>c[k]=Array.isArray(d&&d[k])?d[k].length:0);return c}
 function total(c){return Object.values(c).reduce((a,b)=>a+b,0)}
 function stamp(){const d=new Date(),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`}
 function download(obj,name){const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500)}
 function history(){try{return JSON.parse(localStorage.getItem('gioAutoBackupsV016')||'[]')}catch(e){return []}}
 function setHistory(h){localStorage.setItem('gioAutoBackupsV016',JSON.stringify(h.slice(0,20)))}
-function renderHistory(){const el=$('gioBackupHistory008');if(!el)return;const h=history();el.innerHTML=h.length?h.map(x=>`<div class="gioBRow"><b>${new Date(x.at).toLocaleString('nl-NL')}</b><span>${x.records} records</span><small>${x.file}</small></div>`).join(''):'Nog geen back-up gemaakt in deze PRO-versie.'}
-function backup(master){const d=getData(),c=counts(d),n=total(c);if(!n)return alert('Back-up gestopt: geen administratie gevonden in de echte PRO-opslag.');const file=`GIO_Business_Planner_PRO_${master?'MASTER_':''}Backup_${stamp()}.json`;download(d,file);const h=history();h.unshift({at:new Date().toISOString(),records:n,file,counts:c,master:!!master});setHistory(h);if(master)localStorage.setItem('gioLastMasterExport',new Date().toISOString());renderHistory();const st=$('gioBackupStatus008');if(st)st.innerHTML=`✅ ${master?'MASTER-export':'Back-up'} gemaakt: <b>${n} records</b> · ${file}`}
-function check(){const d=getData(),c=counts(d),n=total(c),el=$('gioBackupStatus008');if(!n){el.textContent='⚠️ Geen administratie gevonden.';return}el.innerHTML=`✅ Gegevens gevonden: <b>${n} records</b><br>`+KEYS.map(k=>`${k}: ${c[k]}`).join(' · ')}
+function renderHistory(){const el=$('gioBackupHistory008');if(!el)return;const h=history();el.innerHTML=h.length?h.map(x=>`<div class="gioBRow"><b>${new Date(x.at).toLocaleString('nl-NL')}</b><span>${x.records} records${x.complete===false?' · ONVOLLEDIG':''}</span><small>${x.file}</small></div>`).join(''):'Nog geen back-up gemaakt in deze PRO-versie.'}
+let backingUp=false;
+async function backup(master){
+ if(backingUp)return;backingUp=true;
+ try{
+  let d=getData(),c=counts(d),n=total(c);if(!d||!n){alert('Back-up gestopt: geen geladen administratie gevonden. Open de juiste PRO-administratie.');return;}
+  const initial=JSON.stringify(d),absent=missing(d);
+  if(absent&&typeof window.gioLoadIndexedDB==='function'){
+   let stored=null;try{stored=await window.gioLoadIndexedDB()}catch(e){}
+   const fresh=getData();if(!fresh||JSON.stringify(fresh)!==initial){alert('Back-up gestopt: gegevens zijn tijdens controle gewijzigd. Probeer opnieuw.');return;}
+   const recovered=matchingFull(d,stored);
+   if(recovered&&missing(stored)<absent){
+    const found=absent-missing(stored);
+    if(!confirm(`${found} ontbrekende bijlage(n) gevonden in een exact passende lokale opslagversie. Alleen opnemen in dit exportbestand? De werkadministratie en cloud blijven ongewijzigd.`))return;
+    d=JSON.parse(JSON.stringify(stored));c=counts(d);n=total(c);
+   }
+  }
+  const left=missing(d),complete=left===0;
+  if(!complete&&!confirm(`Let op: ${left} bijlage(n) hebben een bestandsnaam maar geen inhoud. Toch een ONVOLLEDIGE reservekopie downloaden? De bestaande administratie blijft ongewijzigd.`))return;
+  const file=`GIO_Business_Planner_PRO_${master?'MASTER_':''}${complete?'':'ONVOLLEDIG_'}Backup_${stamp()}.json`;
+  download(d,file);const h=history();h.unshift({at:new Date().toISOString(),records:n,file,counts:c,master:!!master,complete,missingAttachments:left});
+  try{setHistory(h);if(master&&complete)localStorage.setItem('gioLastMasterExport',new Date().toISOString());renderHistory();}catch(e){alert('Export gestart, maar exporthistorie kon niet worden opgeslagen. Controleer het downloadbestand.');}
+  const st=$('gioBackupStatus008');if(st)st.textContent=complete?`✅ ${master?'MASTER-export':'Back-up'} gemaakt: ${n} records · ${file}`:`⚠️ Onvolledige reservekopie gemaakt: ${left} ontbrekende bijlage(n) · ${file}`;
+ }catch(e){alert('Back-up gestopt: '+e.message)}finally{backingUp=false}
+}
+function check(){const d=getData(),c=counts(d),n=total(c),el=$('gioBackupStatus008');if(!n){el.textContent='⚠️ Geen administratie gevonden.';return}el.innerHTML=`${missing(d)?'⚠️ '+missing(d)+' bijlage(n) zonder inhoud · ':'✅ '}Gegevens gevonden: <b>${n} records</b><br>`+KEYS.map(k=>`${k}: ${c[k]}`).join(' · ')}
 function patch(){const section=[...document.querySelectorAll('section,.page')].find(x=>/Stabiliteit.*Back-up PRO/i.test(x.textContent||''));if(!section)return false;const buttons=[...section.querySelectorAll('button')],b=buttons.find(x=>/Back-up nu/i.test(x.textContent)),exp=buttons.find(x=>/Complete export/i.test(x.textContent)),chk=buttons.find(x=>/Gegevens controleren/i.test(x.textContent));if(!b||!exp||!chk)return false;b.onclick=()=>backup(false);exp.onclick=()=>backup(true);chk.onclick=check;if(!$('gioBackupStatus008')){const top=b.closest('.card')||b.parentElement,s=document.createElement('div');s.id='gioBackupStatus008';s.className='gioBStatus';s.textContent='Back-up PRO 008 actief.';top.appendChild(s)}const auto=[...section.querySelectorAll('h2')].find(h=>/Automatische back-ups/i.test(h.textContent));if(auto&&!$('gioBackupHistory008')){const d=document.createElement('div');d.id='gioBackupHistory008';auto.parentElement.appendChild(d)}if(!$('gioBackupStyle008')){const st=document.createElement('style');st.id='gioBackupStyle008';st.textContent='.gioBStatus{margin-top:12px;padding:10px;border:1px solid #22c55e;border-radius:9px}.gioBRow{display:grid;grid-template-columns:220px 120px 1fr;gap:12px;padding:9px 0;border-bottom:1px solid #333}.gioBRow small{overflow-wrap:anywhere}@media(max-width:700px){.gioBRow{grid-template-columns:1fr}}';document.head.appendChild(st)}renderHistory();return true}
 let n=0;(function boot(){if(patch())return;if(++n<80)setTimeout(boot,250)})();
 })();

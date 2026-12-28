@@ -1,0 +1,11 @@
+# Back-up met bijlagen — lokale testreparatie 28 december 2026
+
+- Oorzaak reproduceerbaar met fictieve data: `gioCompactData` verwijdert grote data-URI's (>50.000 tekens) uit de lokale cache; de oude downloadmodule `gio-backup-fix-008.js` exporteert die compacte cache in plaats van de volledige actieve administratie.
+- Nieuwe downloadmodule maakt een momentopname van `window.data`, niet de compacte lokale cache. Als bij een bestandsnaam de inhoud ontbreekt, kijkt de module alleen-lezen in de lokale IndexedDB-opslag. Een opslagversie is alleen bruikbaar als alle velden en arrayposities exact overeenkomen, behalve lege velden die overeenkomen met grote data-URI's. Met expliciete toestemming kan die versie uitsluitend in het downloadbestand worden opgenomen. De actieve administratie wordt niet gewijzigd; afwijkende of verouderde snapshots worden niet gemengd.
+- Zijn benoemde bijlagen nog onvolledig, dan vraagt de export toestemming, markeert het bestand ONVOLLEDIG en registreert geen nieuwe succesvolle complete MASTER-export. Bij gelijktijdige wijziging wordt de export afgebroken. Er is geen cloudwrite, geen extra opslagdienst en geen automatische import toegevoegd.
+- Beperking: deze wijziging repareert de exportprocedure, niet alle bestaande browseropslag- en herlaadpaden. Verloren bytes kunnen niet worden teruggetoverd. Reeds ontbrekende bestanden moeten uit originele bron worden teruggevonden. De afzonderlijke Vercel-preview kan de lokale browseropslag van het bestaande liveadres niet lezen. Pas op termijn een gecontroleerde migratie en reële herstelproef uitvoeren; geen live-aanpassingen gedaan.
+
+## Verificatie
+- Eerst falende nieuwe test: export van fictief groot document leverde leeg bijlageveld op doordat de oude code de compacte cache las.
+- Na reparatie: `node tests/check_backup_attachments.cjs` geslaagd met volledige in-memory export, expliciete toestemming voor exact passende lokale opslag, afwijkende snapshot geweigerd, onvolledige export duidelijk gemarkeerd, concurrente wijziging afgebroken en geen mutatie van actieve administratie.
+- Alle tien `tests/*.cjs` geslaagd. Tests gebruiken fictieve data; daadwerkelijke browser/IndexedDB en Android-proef zijn nog niet uitgevoerd. Deze wijziging staat alleen in de lokale werkcode; niet gepubliceerd.
