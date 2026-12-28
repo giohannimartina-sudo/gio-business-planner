@@ -265,7 +265,7 @@ async function push(force=false,silent=false){
     if(!silent)state('Gegevens naar cloud sturen…');
     const {res,json}=await api('POST',{device_key:KEY,payload,base_updated_at:m.lastRemote,updated_by:device().name+' ('+device().id+')'});
     if(res.status===409){
-      blockSync('Conflict: cloudversie gewijzigd. Maak een lokale back-up en vergelijk de versies. Niets overschreven.');
+      blockSync(json.protectedInvoices?'Factuurbeveiliging: historische of definitieve factuurgegevens wijken af. Lokale gegevens zijn behouden. Maak een back-up en vergelijk de versies. Niets overschreven.':'Conflict: cloudversie gewijzigd. Maak een lokale back-up en vergelijk de versies. Niets overschreven.');
       log('Syncconflict gedetecteerd','warn');return false;
     }
     if(!res.ok){

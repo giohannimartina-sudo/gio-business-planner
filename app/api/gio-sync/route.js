@@ -1,3 +1,4 @@
+import { preservesProtectedInvoices } from './invoice-integrity.js';
 import { authorizeMaster, reply, masterConfig, masterHeaders, masterEndpoint, MASTER_KEY, writesEnabled } from './security.js';
 
 export const runtime = 'nodejs';
@@ -48,6 +49,8 @@ export async function POST(req) {
     // Compare the exact server revision, including subsecond precision; no missing-base bypass.
     if (current ? (!current.updated_at || body.base_updated_at !== current.updated_at) : body.base_updated_at != null)
       return conflict();
+    if (current && !preservesProtectedInvoices(current.payload, body.payload))
+      return reply({ conflict: true, protectedInvoices: true, error: 'Historische of definitieve factuurgegevens en gekoppelde betalingen mogen niet worden verwijderd of gewijzigd. Niets overschreven.' }, 409);
     const previousMs = current ? Date.parse(current.updated_at) : 0;
     if (current && !Number.isFinite(previousMs)) return conflict();
     const change = {
