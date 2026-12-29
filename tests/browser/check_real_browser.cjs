@@ -76,11 +76,22 @@ async function contextFor(profile,mode,origin){
   const u=route.request().url();
   return u.startsWith(origin+'/')||u.startsWith('data:')||u.startsWith('blob:')?route.continue():route.abort();
  });
+ // Test-only diagnostic: log the exact call chain when an app storage
+ // warning is displayed. The original setter still handles every write.
+ await context.addInitScript(()=>{
+  const desc=Object.getOwnPropertyDescriptor(Node.prototype,'textContent');
+  if(!desc?.set||!desc.configurable)return;
+  Object.defineProperty(Node.prototype,'textContent',{...desc,set(value){
+   if(this.id==='gioLocalStorageWarning'&&typeof value==='string'&&value.includes('Opslaan niet bevestigd'))console.warn('GIO_CI_STORAGE_GUARD',new Error('early save').stack);
+   return desc.set.call(this,value);
+  }});
+ });
  return context;
 }
 function attachDiagnostics(page,mode){
  const errors=[];const dialogs=[];let acceptIncomplete=false;
- page.on('pageerror',error=>errors.push(String(error.message).slice(0,250)));
+ page.on('pageerror',error=>{const message=String(error.stack||error.message).slice(0,1500);errors.push(message);console.error('GIO_CI_PAGE_ERROR',mode,message)});
+ page.on('console',message=>{if(message.text().includes('GIO_CI_STORAGE_GUARD'))console.warn(mode,message.text().slice(0,3000))});
  page.on('dialog',async dialog=>{
   dialogs.push({type:dialog.type(),message:dialog.message().slice(0,250)});
   try{if(acceptIncomplete&&dialog.type()==='confirm'&&/ONVOLLEDIG/i.test(dialog.message()))await dialog.accept();else await dialog.dismiss()}catch{}
