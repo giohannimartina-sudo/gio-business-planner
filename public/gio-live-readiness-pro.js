@@ -27,14 +27,9 @@ function integrity(){
   data.materiaal.forEach((m,i)=>{const p=m.project||m.projectNaam;if(p&&!projects.has(p))issues.push(`Materiaal ${i+1}: project ontbreekt (${p})`)});
   return issues;
 }
-function downloadMaster(){
-  ensure();
-  const payload={type:'GIO_BUSINESS_PLANNER_MASTER_BACKUP',appBuild:'MOBILE DEV 028',exportedAt:new Date().toISOString(),counts:counts(),data:JSON.parse(JSON.stringify(data))};
-  const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
-  const u=URL.createObjectURL(blob),a=document.createElement('a');
-  a.href=u;a.download='GIO_MASTER_BACKUP_'+new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)+'.json';a.click();URL.revokeObjectURL(u);
-  localStorage.setItem('gioLastMasterExport',new Date().toISOString());
-  render();
+async function downloadMaster(){
+  if(typeof window.gioSafeBackupExport008!=='function')return alert('Veilige back-up wordt nog geladen. Probeer opnieuw.');
+  return window.gioSafeBackupExport008(true);
 }
 async function cloud(){
   try{

@@ -60,9 +60,10 @@ function editingForm(){
   const el=document.activeElement;
   return !!el&&(el.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(el.tagName));
 }
+function restorePreviewActive(){return window.gioSafeMasterPreviewActive007?.()===true}
 function schedulePush(delay=5000){
   clearTimeout(autoTimer);
-  if(trusted()&&!readOnly&&navigator.onLine)autoTimer=setTimeout(()=>push(false,true),delay);
+  if(!restorePreviewActive()&&trusted()&&!readOnly&&navigator.onLine)autoTimer=setTimeout(()=>push(false,true),delay);
 }
 async function recordDirty(){
   const m=trusted();
@@ -119,12 +120,12 @@ function saveSnapshot(reason='Voor cloud-wijziging',automatic=false){
   try{localStorage.setItem(automatic?AUTO_SNAPSHOT:SNAPSHOT,JSON.stringify({at:new Date().toISOString(),reason,data:JSON.parse(JSON.stringify(data))}));return true}catch(e){return false}
 }
 function restoreSnapshot(){
-  let snap=null;try{snap=JSON.parse(localStorage.getItem(SNAPSHOT)||localStorage.getItem(AUTO_SNAPSHOT)||'null')}catch(e){}
-  if(!snap?.data){state('Er is nog geen lokale herstelkopie beschikbaar.','warn');return false}
-  if(!confirm('Lokale herstelkopie terugzetten van '+new Date(snap.at).toLocaleString('nl-NL')+'?'))return false;
-  const before=JSON.parse(JSON.stringify(data));
-  blockSync();
-  try{Object.keys(data).forEach(k=>delete data[k]);Object.assign(data,JSON.parse(JSON.stringify(snap.data)));if(typeof window.save==='function')window.save();log('Lokale herstelkopie teruggezet','ok');state('Lokale herstelkopie teruggezet.','ok');setPending(true);refresh();return true}catch(e){Object.keys(data).forEach(k=>delete data[k]);Object.assign(data,before);state('Herstellen mislukt: '+e.message,'bad');return false}
+  if(!window.gioCloudCanRestoreLocal()){state('Wacht tot de cloudsynchronisatie klaar is.','warn');return false}
+  if(typeof window.gioSafeMasterSources007!=='function'){state('Veilige MASTER-import wordt nog geladen. Probeer opnieuw.','warn');return false}
+  return window.gioSafeMasterSources007([
+    {key:SNAPSHOT,name:'Lokale herstelkopie vóór cloudwijziging'},
+    {key:AUTO_SNAPSHOT,name:'Automatische lokale cloud-herstelkopie'}
+  ],'Lokale cloud-herstelkopieën');
 }
 function pending(){
   try{return localStorage.getItem(QUEUE)==='1'||(meta().protocol===PROTOCOL&&meta().dirty===true)}catch(e){return true}
@@ -194,7 +195,7 @@ window.gioCloudReadCheck=async()=>{
 };
 async function pull(silent=false){
   if(window.gioLocalStorageWait&&!await window.gioLocalStorageWait()||window.gioLocalStorageCanSync&&!window.gioLocalStorageCanSync()){if(!silent)state('Controleer eerst de lokale browseropslag.','warn');return false}
-  if(busy||!ensure())return false;
+  if(busy||restorePreviewActive()||!ensure())return false;
   const m=trusted();
   if(silent&&(!m||m.dirty||pending()||!m.localHash||editingForm()))return false;
   busy=true;
@@ -207,6 +208,7 @@ async function pull(silent=false){
       if(hash!==m.localHash){blockSync('Lokale gegevens wijken af. Automatisch ophalen is gepauzeerd.');return false}
     }else state('Cloudgegevens controleren…');
     const {res,json}=await api('GET');
+    if(restorePreviewActive())return false;
     if(!res.ok){cloudChecked=false;state(json.error||'Cloud ophalen mislukt.','warn');return false}
     readOnly=json.readOnly!==false;cloudChecked=true;
     const row=json.row;
@@ -250,7 +252,7 @@ async function pull(silent=false){
 }
 async function push(force=false,silent=false){
   if(window.gioLocalStorageWait&&!await window.gioLocalStorageWait()||window.gioLocalStorageCanSync&&!window.gioLocalStorageCanSync()){if(!silent)state('Controleer eerst de lokale browseropslag.','warn');return false}
-  if(busy||!ensure())return false;
+  if(busy||restorePreviewActive()||!ensure())return false;
   if(force){state('Geforceerd overschrijven is uitgeschakeld.','warn');return false}
   if(readOnly){if(!silent)state('Testmodus: cloudgegevens zijn alleen-lezen. Lokaal blijft alles bewaard.','warn');return false}
   const m=trusted();
@@ -268,6 +270,7 @@ async function push(force=false,silent=false){
     if(!trusted()||trusted().token!==m.token||!sameLocal(before,localUpdated))return false;
     if(hash!==m.localHash){blockSync('Lokale opslag wijkt af. Niets naar cloud gestuurd.');return false}
     if(window.gioLocalStorageCanSync&&!window.gioLocalStorageCanSync())return false;
+    if(restorePreviewActive())return false;
     if(!silent)state('Gegevens naar cloud sturen…');
     const {res,json}=await api('POST',{device_key:KEY,payload,base_updated_at:m.lastRemote,updated_by:device().name+' ('+device().id+')'});
     if(res.status===409){
@@ -300,7 +303,7 @@ async function push(force=false,silent=false){
   finally{busy=false}
 }
 async function syncTick(){
-  if(busy||!navigator.onLine||!ensure())return false;
+  if(busy||restorePreviewActive()||!navigator.onLine||!ensure())return false;
   if(!trusted()&&!await resumeJournal())return false;
   if(!cloudChecked){const check=await window.gioCloudReadCheck();if(!check.ok)return false}
   if(pending())return readOnly?false:push(false,true);
@@ -353,6 +356,7 @@ window.gioCloudPush=()=>push(false,false);
 window.gioCloudForcePush=()=>push(true,false);
 window.gioCloudOpenLogin=()=>show('cloud',document.querySelector('nav button[onclick*="cloud"]'));
 window.gioCloudSyncNow=async()=>{
+  if(restorePreviewActive()){state('Sluit eerst de lokale herstelcontrole.','warn');return false}
   if(pending()){
     if(!trusted())await resumeJournal();
     if(!trusted()){state('Lokale wijzigingen staan klaar. Maak een back-up en controleer de cloudversie; niets vervangen.','warn');return false}

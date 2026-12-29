@@ -3,7 +3,7 @@
 const REQUIRED=['uren','klanten','facturen','offertes','planning','uitgaven','materiaal','projecten','vrijedagen','kmRegistraties','klantBetalingen'];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let pending=null,pendingMissing=0,reading=0,restoring=false;
+let pending=null,pendingMissing=0,reading=0,restoring=false,sources=[];
 function count(d){return Object.fromEntries(REQUIRED.map(k=>[k,d[k].length]))}
 function valid(d){return !!d&&typeof d==='object'&&!Array.isArray(d)&&REQUIRED.every(k=>Object.prototype.hasOwnProperty.call(d,k)&&Array.isArray(d[k])&&d[k].every(x=>x&&typeof x==='object'&&!Array.isArray(x)))}
 // Older local/complete backups wrap the same administration in a 'data'
@@ -42,11 +42,16 @@ function ensure(){
  return true;
 }
 function clearPending(message){
- pending=null;pendingMissing=0;
+ pending=null;pendingMissing=0;sources=[];
  const box=$('gioMasterCheck006');if(box&&message){box.textContent=message;box.dataset.state='idle'}
 }
 function revealPreview(){
- $('gioSafeImport006')?.scrollIntoView?.({behavior:'smooth',block:'start'});
+ const card=$('gioSafeImport006'),page=card?.closest?.('.page');
+ if(page&&!page.classList.contains('active')&&page.id==='dataguardpro'){
+  if(typeof window.gioApprovedGo==='function')window.gioApprovedGo(page.id);
+  else if(typeof window.show==='function'){const nav=document.querySelector('nav button[onclick*="dataguardpro"]')||document.querySelector('nav button');if(nav)window.show(page.id,nav)}
+ }
+ card?.scrollIntoView?.({behavior:'smooth',block:'start'});
 }
 function prepare(input,name,show){
  const box=$('gioMasterCheck006');if(!box)return false;
@@ -55,8 +60,8 @@ function prepare(input,name,show){
   const d=JSON.parse(JSON.stringify(unpack(input)));
   pending=d;pendingMissing=missing(d);const c=count(d);
   const warning=pendingMissing?`<div class="gioSafeWarn">⚠️ ONVOLLEDIG: ${pendingMissing} benoemde bijlage(n) zonder inhoud. Deze bestanden kunnen niet worden teruggezet. Alleen na afzonderlijke toestemming kan de administratie zonder deze bestanden worden hersteld.</div>`:'';
-  box.innerHTML=`<div class="${pendingMissing?'gioSafeWarn':'gioSafeOk'}"><b>Back-up herkend: ${esc(name)}</b><br>${total(c)} records gevonden. Er is nog niets gewijzigd.</div>${warning}<div class="grid">${summary(c)}</div><button class="btn" onclick="gioSafeMasterRestore007()">✅ Nu correct herstellen in PRO</button> <button class="btn2" onclick="gioSafeMasterCancel007()">Annuleren</button><p><small>Alle huidige lokale gegevens worden vervangen. De vorige lokale versie wordt als herstelkopie in de browser bewaard. Automatische cloudsync wordt gepauzeerd tot een bewuste cloudcontrole.</small></p>`;
-  box.dataset.state='ready';if(show)revealPreview();return true;
+  box.innerHTML=`<div class="${pendingMissing?'gioSafeWarn':'gioSafeOk'}"><b>Back-up herkend: ${esc(name)}</b><br>${total(c)} records gevonden. Er is nog niets gewijzigd. Cloudsync wacht tijdens deze controle.</div>${warning}<div class="grid">${summary(c)}</div><button class="btn" onclick="gioSafeMasterRestore007()">✅ Nu correct herstellen in PRO</button> <button class="btn2" onclick="gioSafeMasterCancel007()">Annuleren</button><p><small>Alle huidige lokale gegevens worden vervangen. De vorige lokale versie wordt als herstelkopie in de browser bewaard. Automatische cloudsync wordt gepauzeerd tot een bewuste cloudcontrole.</small></p>`;
+  box.dataset.state='ready';sources=[];if(show)revealPreview();return true;
  }catch(err){
   pending=null;pendingMissing=0;box.innerHTML=`<div class="gioSafeWarn">⚠️ ${esc(name)}: ${esc(err.message)}</div>`;box.dataset.state='invalid';if(show)revealPreview();return false;
  }
@@ -64,7 +69,7 @@ function prepare(input,name,show){
 async function read(e,show=false){
  const f=e?.target?.files?.[0];if(!f||restoring)return false;
  const seq=++reading,box=$('gioMasterCheck006');if(!box)return false;
- clearPending('Bestand wordt gecontroleerd…');box.dataset.state='reading';
+ clearPending('Bestand wordt gecontroleerd…');box.dataset.state='reading';if(show)revealPreview();
  try{
   const d=JSON.parse(await f.text());if(seq!==reading)return false;
   return prepare(d,f.name,show);
@@ -87,6 +92,31 @@ window.gioSafeMasterPreview007=(input,name)=>{
  if(!$('gioMasterCheck006')){alert('De veilige MASTER-import wordt nog geladen. Probeer opnieuw.');return false}
  reading++;clearPending();return prepare(input,String(name||'Lokale back-up'),true);
 };
+// These sources are read-only: each existing stored copy is independently
+// unpacked and checked. Never select the first or the current compact cache.
+window.gioSafeMasterSources007=(descriptors,title)=>{
+ if(restoring)return false;
+ const box=$('gioMasterCheck006');if(!box)return alert('De veilige MASTER-import wordt nog geladen. Probeer opnieuw.');
+ reading++;clearPending();
+ const rows=[];
+ for(const item of descriptors){
+  try{
+   const raw=localStorage.getItem(item.key);if(raw===null)continue;
+   const parsed=JSON.parse(raw),d=JSON.parse(JSON.stringify(unpack(parsed)));
+   const stamp=parsed.at||parsed.createdAt||parsed.exportedAt;
+   const name=item.name+(typeof stamp==='string'&&Number.isFinite(Date.parse(stamp))?' · '+new Date(stamp).toLocaleString('nl-NL'):'');
+   const i=sources.push({d,name})-1;
+   rows.push(`<div class="gioSafeOk"><b>${esc(name)}</b> · ${total(count(d))} records · ${missing(d)} ontbrekende bijlage(n) <button class="btn2" onclick="gioSafeMasterSourceChoose007(${i})">Controleren</button></div>`);
+  }catch(e){rows.push(`<div class="gioSafeWarn">${esc(item.name)}: ${esc(e.message)}</div>`)}
+ }
+ box.innerHTML=`<b>${esc(title)}</b><p>Kies zelf welke opgeslagen versie je wilt controleren. Cloudsync wacht tijdens deze controle. Er is niets gewijzigd.</p>${rows.join('')||'<p>Geen oude herstelkopie beschikbaar in deze browser.</p>'}<button class="btn2" onclick="gioSafeMasterCancel007()">Annuleren</button>`;
+ box.dataset.state=sources.length?'choice':'invalid';revealPreview();return sources.length>0;
+};
+window.gioSafeMasterSourceChoose007=i=>{
+ if(restoring||!Number.isInteger(i)||!sources[i])return false;
+ const {d,name}=sources[i];reading++;clearPending();return prepare(d,name,true);
+};
+window.gioSafeMasterPreviewActive007=()=>restoring||!!pending||sources.length>0||$('gioMasterCheck006')?.dataset.state==='reading';
 window.gioSafeMasterCancel007=()=>{if(restoring)return;reading++;clearPending('Geannuleerd. Er is niets gewijzigd.')};
 window.gioSafeMasterRestore007=async()=>{
  if(restoring)return;

@@ -449,6 +449,73 @@ async function legacyRestoreCase(origin,dir){
   verifyRecords(r.active,'old local snapshot active');verifyRecords(r.full,'old local snapshot full');verifyRecords(r.prior,'old local snapshot previous');
   assert.ok(r.active.projecten.some(x=>x.naam==='FICTIEF UIT OUDE LOKALE BACK-UP'));assert.ok(!r.prior.projecten.some(x=>x.naam==='FICTIEF UIT OUDE LOKALE BACK-UP'));assert.equal(r.blocked,true);assert.equal(r.raw,oldRaw);
   pass('oud herstel','lokale snapshot succesvol hersteld na retry; oude historie en vorige volledige PDF-versie behouden');
+  step='Export: oude JSON-knop, veilige preview en annuleren';
+  const afterOld=await fingerprint(frame);
+  await openSection(frame,'export','Back-up / Export');
+  await frame.locator('#export input[type=file]').setInputFiles({name:'FICTIEF-oude-export-knop.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(wrapped))});
+  await frame.locator('#gioMasterCheck006').waitFor({state:'visible',timeout:10000});
+  await frame.waitForFunction(()=>document.getElementById('gioMasterCheck006')?.dataset.state==='ready',null,{timeout:10000});
+  assert.equal(await fingerprint(frame),afterOld);
+  await frame.locator('#gioMasterCheck006 button[onclick="gioSafeMasterCancel007()"]').click();
+  assert.equal(await fingerprint(frame),afterOld);
+  pass('oud herstel','Export-bestandsknop navigeert naar zichtbare veilige preview, annuleren bewaart gegevens');
+  step='Export: oude migratiebronnen en keuze';
+  await frame.evaluate(({wrapped,local})=>{
+   localStorage.setItem('gioTestDesktop',JSON.stringify(wrapped));
+   localStorage.setItem('gioPlannerDesktop','FICTIEF ONGELDIG');
+   localStorage.setItem('gioTestDesktop_v14',JSON.stringify({data:local}));
+  },{wrapped,local});
+  await openSection(frame,'export','Back-up / Export');
+  await frame.locator('#export button[onclick="migreerOudeData()"]').click();
+  await frame.locator('#gioMasterCheck006').waitFor({state:'visible'});
+  assert.match(await frame.locator('#gioMasterCheck006').innerText(),/gioPlannerDesktop/);
+  assert.equal(await frame.locator('#gioMasterCheck006 button[onclick^="gioSafeMasterSourceChoose007"]').count(),2);
+  await frame.locator('#gioMasterCheck006 button[onclick="gioSafeMasterSourceChoose007(1)"]').click();
+  assert.match(await frame.locator('#gioMasterCheck006').innerText(),/gioTestDesktop_v14/);
+  assert.equal(await frame.evaluate(()=>window.gioSafeMasterPreviewActive007()),true);
+  await frame.locator('#gioMasterCheck006 button[onclick="gioSafeMasterCancel007()"]').click();
+  assert.equal(await frame.evaluate(()=>window.gioSafeMasterPreviewActive007()),false);
+  assert.equal(await fingerprint(frame),afterOld);
+  pass('oud herstel','oude migratie toont afzonderlijke bronnen, weigert corrupte bron en wacht op keuze');
+  step='Cloud: lokale herstelkopieën kiezen';
+  await frame.evaluate(({wrapped,local})=>{
+   localStorage.setItem('gioCloudLocalSnapshotV027',JSON.stringify({at:'2026-12-29T19:11:00Z',data:wrapped.data}));
+   localStorage.setItem('gioCloudAutoSnapshotV030',JSON.stringify({at:'2026-12-29T19:12:00Z',data:local}));
+  },{wrapped,local});
+  await openSection(frame,'cloudpro2','Cloud Sync & Data PRO');
+  const beforeCloud=await frame.evaluate(()=>localStorage.getItem('gioCloudSyncMetaV027'));
+  await frame.locator('#cloudpro2 button[onclick="gioCloudRestore()"]').click();
+  await frame.locator('#gioMasterCheck006').waitFor({state:'visible',timeout:10000});
+  assert.equal(await frame.locator('#gioMasterCheck006 button[onclick^="gioSafeMasterSourceChoose007"]').count(),2);
+  await frame.locator('#gioMasterCheck006 button[onclick="gioSafeMasterSourceChoose007(0)"]').click();
+  assert.match(await frame.locator('#gioMasterCheck006').innerText(),/vóór cloudwijziging/);
+  assert.equal(await fingerprint(frame),afterOld);
+  assert.equal(await frame.evaluate(()=>localStorage.getItem('gioCloudSyncMetaV027')),beforeCloud);
+  assert.equal(await frame.evaluate(()=>window.gioCloudSyncNow()),false);
+  diagnostics.allowRestore();await Promise.all([frame.waitForNavigation({waitUntil:'load',timeout:20000}),frame.locator(restoreButton).click()]);diagnostics.disallowRestore();
+  frame=await ready(page);
+  r=await frame.evaluate(async()=>({active:window.data,full:await window.gioLoadIndexedDB(),prior:(await window.gioReadPreviousMasterRestore())?.data,blocked:JSON.parse(localStorage.getItem('gioCloudSyncMetaV027')||'{}').blocked}));
+  verifyRecords(r.active,'old cloud restore active');verifyRecords(r.full,'old cloud restore full');verifyRecords(r.prior,'old cloud restore prior');
+  assert.ok(!r.active.projecten.some(x=>x.naam==='FICTIEF UIT OUDE LOKALE BACK-UP'));assert.ok(r.prior.projecten.some(x=>x.naam==='FICTIEF UIT OUDE LOKALE BACK-UP'));assert.equal(r.blocked,true);
+  pass('oud herstel','Cloud lokale herstelknop gebruikt expliciete bronkeuze en veilig herstel met eerdere versie');
+  step='Export en Live Readiness: volledige download';
+  async function oldDownload(id,selector,label){
+   await openSection(frame,id,label);
+   const dp=page.waitForEvent('download',{timeout:15000});
+   await frame.locator(selector).click();
+   const dl=await dp;return {name:dl.suggestedFilename(),data:JSON.parse(fs.readFileSync(await dl.path(),'utf8'))};
+  }
+  const oldExport=await oldDownload('export','#export button[onclick="backupJSON()"]','Back-up / Export');
+  verifyRecords(oldExport.data,'old export download');assert.ok(!oldExport.name.includes('ONVOLLEDIG'));
+  const readyExport=await oldDownload('livereadypro','#livereadypro button[onclick="gioLiveMasterBackup()"]','Live Readiness');
+  verifyRecords(readyExport.data,'old readiness download');assert.ok(readyExport.name.includes('MASTER_'));assert.ok(!readyExport.name.includes('ONVOLLEDIG'));
+  const lastMaster=await frame.evaluate(()=>localStorage.getItem('gioLastMasterExport'));assert.ok(lastMaster);
+  pass('oud herstel','beide oudere exportknoppen downloaden volledige PDF- en fotobijlagen');
+  step='Live Readiness: onvolledige download';
+  await frame.evaluate(()=>{window.data.materiaal.push({id:'FICTIEF-OLD-MISSING',omschrijving:'FICTIEF ONTBREKEND',bonNaam:'test.pdf',bon:''});window.save()});await storageReady(frame);
+  diagnostics.allowIncomplete();const missingExport=await oldDownload('livereadypro','#livereadypro button[onclick="gioLiveMasterBackup()"]','Live Readiness');diagnostics.disallowIncomplete();
+  assert.ok(missingExport.name.includes('ONVOLLEDIG'));assert.equal(await frame.evaluate(()=>localStorage.getItem('gioLastMasterExport')),lastMaster);
+  pass('oud herstel','onvolledige oude MASTER-export krijgt ONVOLLEDIG en wijzigt tijdstip laatste volledige MASTER niet');
  }catch(e){failures.push('oud herstel | '+step+' | '+e.message);console.error('FAIL oud herstel',step,e.message)}
  finally{if(context)await context.close().catch(()=>{})}
 }

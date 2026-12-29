@@ -57,5 +57,17 @@ function idle(f){assert.equal(f.writes,0,'preview/cancel must not write storage'
  f=fixture(true,()=>true);const mutable=structuredClone(local);f.c.gioSafeMasterPreview007(mutable,'FICTIEF');
  mutable.klanten[0].naam='GEWIJZIGD NA CONTROLE';
  await f.c.gioSafeMasterRestore007();assert.deepEqual(f.restores[0],local);
+ // Old Export file input and migrations use the shared preview.
+ const planner=src('planner.html'),legacy=planner.slice(planner.indexOf('function backupJSON(){'),planner.indexOf('function resetAlles(){'));
+ f=fixture(true,()=>true);vm.runInContext(legacy,f.c);
+ const ev=event('FICTIEF-export.json',wrapper(file));await f.c.importJSON(ev);assert.equal(ev.target.value,'');assert.equal(f.c.gioSafeMasterPreviewActive007(),true);idle(f);
+ f.c.gioSafeMasterCancel007();assert.equal(f.c.gioSafeMasterPreviewActive007(),false);idle(f);
+ f.values.set('gioTestBetaald',JSON.stringify(current));assert.equal(f.c.migreerOudeData(),false);assert.match(f.field('gioMasterCheck006').innerHTML,/Geen oude herstelkopie/);idle(f);
+ f.values.set('gioTestDesktop',JSON.stringify(wrapper(file)));f.values.set('gioPlannerDesktop','invalid');f.values.set('gioTestDesktop_v14',JSON.stringify(wrapper(local)));
+ assert.equal(f.c.migreerOudeData(),true);assert.match(f.field('gioMasterCheck006').innerHTML,/gioTestDesktop_v14/);assert.match(f.field('gioMasterCheck006').innerHTML,/gioPlannerDesktop/);assert.equal(f.c.gioSafeMasterPreviewActive007(),true);idle(f);
+ assert.equal(f.c.gioSafeMasterSourceChoose007(1),true);assert.match(f.field('gioMasterCheck006').innerHTML,/v14/);idle(f);
+ await f.c.gioSafeMasterRestore007();assert.deepEqual(f.restores[0],local);assert.equal(f.regular,0);
+ f=fixture(false);vm.runInContext(legacy,f.c);f.c.backupJSON();f.c.migreerOudeData();f.c.importJSON(event('test.json',file));idle(f);assert.equal(f.alerts.length,3);
+ let flags=[];f.c.gioSafeBackupExport008=master=>{flags.push(master);return true};assert.equal(f.c.backupJSON(),true);assert.equal(f.c.gioGuardDownloadAll(),true);assert.deepEqual(flags,[false,true]);
  console.log('PASS: both legacy routes fail closed, strict schema and ambiguity checks, old wrappers, actual counts, missing attachment consent, cancel, shared restore entry, late file race and immutable preview.');
 })().catch(err=>{console.error(err);process.exit(1)});

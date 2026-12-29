@@ -2,7 +2,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const EXPORT_HISTORY='gioBackupExportHistoryV008',LEGACY_BACKUPS='gioAutoBackupsV016';
 const src=fs.readFileSync(path.join(__dirname,'../public/gio-backup-fix-008.js'),'utf8');
 const large='data:application/pdf;base64,'+'A'.repeat(60000);
-const base={klanten:[{naam:'FICTIEF'}],projecten:[{naam:'Test'}],uren:[],materiaal:[{datum:'2026-12-28',project:'Test',pdfNaam:'fictieve-bon.pdf',pdf:large}],uitgaven:[],facturen:[]};
+const base={klanten:[{naam:'FICTIEF'}],projecten:[{naam:'Test'}],uren:[],materiaal:[{datum:'2026-12-28',project:'Test',pdfNaam:'fictieve-bon.pdf',pdf:large}],uitgaven:[],facturen:[],offertes:[],planning:[],vrijedagen:[],kmRegistraties:[],klantBetalingen:[]};
 const compact=structuredClone(base);compact.materiaal[0].pdf='';
 function fixture(data,idb,prompt=()=>true,oldHistory=null,newHistory=null){
  const buttons=['Back-up nu','Complete export','Gegevens controleren'].map(textContent=>({textContent,closest:()=>({appendChild(){}})}));
@@ -33,6 +33,11 @@ function fixture(data,idb,prompt=()=>true,oldHistory=null,newHistory=null){
  const mixed=structuredClone(pro);mixed.materiaal[0].pdf='';mixed.materiaal[1].bon=' ';mixed.uitgaven[0].bon='data:image/png;base64,';mixed.projecten[0].pdfNaam='oud-project.pdf';mixed.projecten[0].pdf=null;mixed.materiaal.push({pdfNaam:'old.pdf',pdf:'',bonNaam:'new.pdf',bon:'RA-FICTIEF'});
  f=fixture(mixed,mixed);f.buttons[2].onclick();assert.match(f.status.innerHTML,/6 bijlage\(n\) zonder inhoud/,'each missing named field counts, including both schemas in a single row');await f.buttons[1].onclick();h=JSON.parse(f.values.get(EXPORT_HISTORY))[0];assert.equal(h.missingAttachments,6);assert.equal(h.complete,false);assert.equal(f.values.has('gioLastMasterExport'),false);
  console.log('PASS: full-memory export, both attachment schemas, missing-content warnings, incomplete filenames and history, exact matching recovery with approval, no active data mutation.');
+ // The old export entry points use the same structural checks.
+ const badSchema=structuredClone(base);delete badSchema.offertes;
+ f=fixture(badSchema,badSchema,()=>false);assert.equal(await f.c.gioSafeBackupExport008(true),undefined);assert.equal(f.files.length,0);assert.match(f.confirms[0],/offertes/);
+ f=fixture(badSchema,badSchema,()=>true);let result=await f.c.gioSafeBackupExport008(true);assert.equal(result.complete,false);assert.match(result.file,/ONVOLLEDIG/);assert.ok(!f.values.has('gioLastMasterExport'));
+ f=fixture(base,base);result=await f.c.gioSafeBackupExport008(false);assert.equal(result.complete,true);assert.match(f.messages[0],/Back-up gemaakt/);assert.ok(!f.values.has('gioLastMasterExport'));
  // Older versions interleaved full auto snapshots and export metadata in one
  // browser key. Preserve the existing bytes and render only the relevant kind.
  const auto={id:'123456789',createdAt:'2026-12-29T20:12:21.000Z',reason:'FICTIEF automatische back-up',version:'MOBILE DEV 016',counts:{projecten:1,klanten:1},data:structuredClone(base)};

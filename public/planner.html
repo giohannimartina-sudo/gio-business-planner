@@ -1312,39 +1312,22 @@ function exportCSV(){let rows=[['GIO BUSINESS PLANNER EXPORT'],['Datum',new Date
 function downloadCSV(rows,name){let csv=rows.map(r=>r.map(c=>`"${String(c??'').replace(/"/g,'""')}"`).join(';')).join('\n');let b=new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'});let a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click()}
 
 function backupJSON(){
- let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
- let a=document.createElement('a');
- a.href=URL.createObjectURL(blob);
- a.download='GIO_Business_Planner_Backup_'+today()+'.json';
- a.click();
+ if(typeof window.gioSafeBackupExport008!=='function')return alert('Veilige back-up wordt nog geladen. Probeer opnieuw.');
+ return window.gioSafeBackupExport008(false);
 }
 function importJSON(ev){
- let f=ev.target.files[0]; if(!f)return;
- let r=new FileReader();
- r.onload=function(e){
-  try{
-   data=JSON.parse(e.target.result);
-   ['planning','uren','materiaal','leveranciers','materialen','vrijedagen','projecten','uitgaven','klanten','klantBetalingen'].forEach(k=>{if(!data[k])data[k]=[]}); if(!data.activeClock)data.activeClock=null;
-   save(); render(); alert('Back-up teruggezet.');
-  }catch(err){alert('Dit bestand kan niet worden ingelezen.');}
- };
- r.readAsText(f);
+ if(typeof window.gioSafeMasterReadFile007!=='function')return alert('Veilige MASTER-import wordt nog geladen. Probeer opnieuw.');
+ const result=window.gioSafeMasterReadFile007(ev);
+ if(ev?.target)ev.target.value='';
+ return result;
 }
 function migreerOudeData(){
- let keys=['gioTestDesktop','gioPlannerDesktop','gioTestDesktop_v14','gioTestBetaald'];
- for(let k of keys){
-  let raw=localStorage.getItem(k);
-  if(raw){
-   try{
-    data=JSON.parse(raw);
-    ['planning','uren','materiaal','leveranciers','materialen','vrijedagen','projecten','uitgaven','klanten'].forEach(x=>{if(!data[x])data[x]=[]});
-    save(); render();
-    alert('Gegevens gevonden en meegenomen uit: '+k);
-    return;
-   }catch(e){}
-  }
- }
- alert('Geen oude lokale gegevens gevonden in deze browser. Zet eventueel een JSON-back-up terug.');
+ if(typeof window.gioSafeMasterSources007!=='function')return alert('Veilige MASTER-import wordt nog geladen. Probeer opnieuw.');
+ return window.gioSafeMasterSources007([
+  {key:'gioTestDesktop',name:'Oude desktopversie (gioTestDesktop)'},
+  {key:'gioPlannerDesktop',name:'Oude planner (gioPlannerDesktop)'},
+  {key:'gioTestDesktop_v14',name:'Oude desktop v14 (gioTestDesktop_v14)'}
+ ],'Oude lokale administratie');
 }
 
 function resetAlles(){if(confirm('Alle lokale gegevens verwijderen?')){localStorage.removeItem('gioTestBetaald');data={planning:[],uren:[],materiaal:[],leveranciers:[],materialen:[],vrijedagen:[],projecten:[],uitgaven:[],klanten:[],klantBetalingen:[],activeClock:null};render()}}

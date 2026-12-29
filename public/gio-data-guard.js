@@ -143,10 +143,8 @@ function render(){
 }
 window.gioGuardBackupNow=()=>{const ok=makeAutoBackup('Handmatig');alert(ok?'Back-up gemaakt.':'Back-up kon niet worden opgeslagen. Mogelijk is de browseropslag vol.')}
 window.gioGuardDownloadAll=()=>{
-  const payload={exportedAt:new Date().toISOString(),version:VERSION,counts:getCounts(),data};
-  const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
-  const u=URL.createObjectURL(blob),a=document.createElement('a');
-  a.href=u;a.download='GIO_COMPLETE_BACKUP_'+new Date().toISOString().slice(0,10)+'.json';a.click();URL.revokeObjectURL(u);
+  if(typeof window.gioSafeBackupExport008!=='function')return alert('Veilige back-up wordt nog geladen. Probeer opnieuw.');
+  return window.gioSafeBackupExport008(true);
 }
 window.gioGuardCheck=()=>{
   const issues=integrity(),st=$('gioGuardStatus');
