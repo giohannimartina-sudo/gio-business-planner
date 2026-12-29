@@ -111,16 +111,6 @@ function inject(){
     <div class="card">
       <h2>Automatische back-ups</h2>
       <div id="gioGuardBackups" class="gioGuardList"></div>
-    </div>
-
-    <div id="gioGuardRestorePanel" class="card" style="display:none">
-      <h2>Herstel controleren</h2>
-      <div id="gioGuardRestoreSummary"></div>
-      <div id="gioGuardRestorePreview" class="gioGuardPreview"></div>
-      <div class="gioGuardActions">
-        <button class="btn" onclick="gioGuardConfirmRestore()">✅ Herstellen</button>
-        <button class="btn2" onclick="gioGuardCancelRestore()">Annuleren</button>
-      </div>
     </div>`;
   main.appendChild(s);
 
@@ -132,7 +122,6 @@ function inject(){
     nav.appendChild(b);
   }
 }
-let pendingRestore=null;
 function render(){
   if(!$('gioGuardTiles'))return;
   const c=getCounts(),backups=getBackups(),issues=integrity();
@@ -165,13 +154,16 @@ window.gioGuardCheck=()=>{
   st.className='gioGuardStatus warn';
   st.innerHTML='<b>Controlepunten:</b><br>'+issues.slice(0,50).map(esc).join('<br>');
 }
+function safeRestoreCall(name,...args){
+  const fn=window[name];
+  if(typeof fn!=='function'){alert('De veilige MASTER-import wordt nog geladen. Probeer opnieuw.');return false}
+  return fn(...args);
+}
 window.gioGuardPreviewBackup=id=>{
-  const b=getBackups().find(x=>x.id===id);if(!b)return;
-  pendingRestore=b;
-  $('gioGuardRestoreSummary').innerHTML=`<div class="gioGuardStatus warn">Je staat op het punt een lokale back-up van <b>${new Date(b.createdAt).toLocaleString('nl-NL')}</b> te herstellen. De huidige gegevens worden eerst automatisch veiliggesteld.</div>`;
-  $('gioGuardRestorePreview').textContent=JSON.stringify({version:b.version,createdAt:b.createdAt,reason:b.reason,counts:b.counts},null,2);
-  $('gioGuardRestorePanel').style.display='block';
-  $('gioGuardRestorePanel').scrollIntoView({behavior:'smooth'});
+  const b=getBackups().find(x=>x.id===id);if(!b)return false;
+  // The actual snapshot is checked by the same strict MASTER preview as
+  // a downloaded file. Its stored summary/counts are not trusted as data.
+  return safeRestoreCall('gioSafeMasterPreview007',b,'Lokale back-up van '+new Date(b.createdAt).toLocaleString('nl-NL'));
 }
 window.gioGuardDownloadBackup=id=>{
   const b=getBackups().find(x=>x.id===id);if(!b)return;
@@ -180,41 +172,12 @@ window.gioGuardDownloadBackup=id=>{
   a.href=u;a.download='GIO_LOCAL_BACKUP_'+b.createdAt.slice(0,10)+'_'+id+'.json';a.click();URL.revokeObjectURL(u);
 }
 window.gioGuardDeleteBackup=id=>{const list=getBackups();if(!list.some(x=>x.id===id)||!confirm('Deze lokale back-up verwijderen?'))return;if(!setBackups(list.filter(x=>x.id!==id)))alert('Verwijderen niet gelukt. De eerdere back-ups zijn behouden.');render()}
-window.gioGuardRestoreFileClick=()=>$('gioGuardRestoreFile').click()
-window.gioGuardReadRestoreFile=e=>{
-  const f=e.target.files?.[0];if(!f)return;
-  const r=new FileReader();
-  r.onload=()=>{
-    try{
-      const parsed=JSON.parse(r.result);
-      const restored=parsed.data||parsed;
-      if(!restored||typeof restored!=='object')throw new Error('Geen geldige gegevens');
-      pendingRestore={id:'file',createdAt:parsed.exportedAt||new Date().toISOString(),version:parsed.version||'Onbekend',reason:'Bestand: '+f.name,counts:parsed.counts||{},data:restored};
-      $('gioGuardRestoreSummary').innerHTML=`<div class="gioGuardStatus warn">Bestand geladen: <b>${esc(f.name)}</b>. Controleer de samenvatting voordat je herstelt.</div>`;
-      $('gioGuardRestorePreview').textContent=JSON.stringify({version:pendingRestore.version,createdAt:pendingRestore.createdAt,counts:pendingRestore.counts},null,2);
-      $('gioGuardRestorePanel').style.display='block';
-      $('gioGuardRestorePanel').scrollIntoView({behavior:'smooth'});
-    }catch(err){
-      alert('Dit bestand kan niet worden hersteld: '+err.message);
-    }
-  };
-  r.readAsText(f);
-}
-window.gioGuardConfirmRestore=()=>{
-  if(!pendingRestore||!pendingRestore.data)return;
-  if(!confirm('Weet je zeker dat je deze gegevens wilt herstellen? Er wordt eerst automatisch een back-up van de huidige situatie gemaakt.'))return;
-  makeAutoBackup('Voor herstel');
-  const restored=JSON.parse(JSON.stringify(pendingRestore.data));
-  Object.keys(data).forEach(k=>delete data[k]);
-  Object.assign(data,restored);
-  ensure();
-  save?.();
-  pendingRestore=null;
-  $('gioGuardRestorePanel').style.display='none';
-  render();
-  alert('Gegevens zijn hersteld. Herlaad de app om alle schermen opnieuw op te bouwen.');
-}
-window.gioGuardCancelRestore=()=>{pendingRestore=null;$('gioGuardRestorePanel').style.display='none'}
+// Keep the familiar button and its input, but remove every old direct
+// restore/write path. If the safe module is not loaded, fail without writing.
+window.gioGuardRestoreFileClick=()=>safeRestoreCall('gioSafeMasterOpenFile007','gioGuardRestoreFile');
+window.gioGuardReadRestoreFile=e=>safeRestoreCall('gioSafeMasterReadFile007',e);
+window.gioGuardConfirmRestore=()=>safeRestoreCall('gioSafeMasterRestore007');
+window.gioGuardCancelRestore=()=>safeRestoreCall('gioSafeMasterCancel007');
 function wrapSave(){
   const old=window.save;
   if(typeof old!=='function'||old.__guard016)return;

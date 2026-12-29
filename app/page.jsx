@@ -100,7 +100,7 @@ export default function Home() {
 
     const guard = doc.createElement('script');
     guard.id = 'gio-data-guard-js';
-    guard.src = '/gio-data-guard.js?v=034';
+    guard.src = '/gio-data-guard.js?v=035';
     guard.defer = true;
     doc.body.appendChild(guard);
 
@@ -256,7 +256,7 @@ export default function Home() {
       if (doc.getElementById('gio-safe-master-import-007-js')) return;
       const safeImport = doc.createElement('script');
       safeImport.id = 'gio-safe-master-import-007-js';
-      safeImport.src = '/gio-safe-master-import-007.js?v=010';
+      safeImport.src = '/gio-safe-master-import-007.js?v=011';
       doc.body.appendChild(safeImport);
     }, 8100);
 

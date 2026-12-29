@@ -255,11 +255,11 @@ async function fingerprint(frame){
  const d=await frame.evaluate(async()=>({active:window.data,full:await window.gioLoadIndexedDB(),cache:localStorage.getItem('gioTestBetaald'),legacy:localStorage.getItem('gioBusinessPlannerData'),revision:localStorage.getItem('gioFullSnapshotRevisionV1'),updated:localStorage.getItem('gioPlannerLastUpdate')}));
  return createHash('sha256').update(JSON.stringify(d)).digest('hex');
 }
-async function importPreview(frame,name,data){
- const status=frame.locator('#gioMasterCheck006'),input=frame.locator('#gioMasterFile006');
- await input.setInputFiles([]);const old=await status.innerHTML();
+async function importPreview(frame,name,data,inputId='gioMasterFile006'){
+ const status=frame.locator('#gioMasterCheck006'),input=frame.locator('#'+inputId);
+ await input.setInputFiles([]);
  await input.setInputFiles({name,mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
- await frame.waitForFunction(old=>document.getElementById('gioMasterCheck006')?.innerHTML!==old,old,{timeout:10000});
+ await frame.waitForFunction(name=>{const box=document.getElementById('gioMasterCheck006');return ['ready','invalid'].includes(box?.dataset.state)&&box.textContent.includes(name)},name,{timeout:10000});
  return status;
 }
 const restoreButton='#gioMasterCheck006 button[onclick="gioSafeMasterRestore007()"]';
@@ -382,6 +382,76 @@ async function historyCase(origin,dir){
  }catch(e){failures.push('back-uphistorie | '+step+' | '+e.message);console.error('FAIL back-uphistorie',step,e.message)}
  finally{if(context)await context.close().catch(()=>{})}
 }
+// All three restore entry points must share the same validation, preview,
+// confirmation, full-byte transaction and cloud pause. Test the older UI
+// without touching the actual customer profile or any external API.
+async function legacyRestoreCase(origin,dir){
+ let context,step='initialisatie';
+ try{
+  assert.ok(transferBackup,'No real desktop export fixture');
+  context=await contextFor(path.join(dir,'legacy-restore'),modes[1],origin);
+  let {page,frame,diagnostics}=await preparePage(context,origin,'oud herstel');
+  await seed(frame,'FICTIEF VOOR OUD HERSTEL');
+  await frame.evaluate(()=>{window.data.projecten.push({naam:'FICTIEF VOOR OUD HERSTEL',klant:'FICTIEF KLANT',status:'In uitvoering'});window.save()});await storageReady(frame);
+  const local=structuredClone(transferBackup);
+  local.projecten.push({naam:'FICTIEF UIT OUDE LOKALE BACK-UP',klant:'FICTIEF KLANT',status:'In uitvoering'});
+  const auto={id:'1234567890',createdAt:'2026-12-29T19:00:00.000Z',reason:'FICTIEF lokale back-up',version:'MOBILE DEV 016',counts:{klanten:999,projecten:999},data:local};
+  const oldRaw=JSON.stringify([auto]);
+  await frame.evaluate(raw=>{localStorage.setItem('gioAutoBackupsV016',raw);localStorage.setItem('gioLastAutoBackup',new Date().toISOString())},oldRaw);
+  await openSection(frame,'dataguardpro','Stabiliteit & Back-up','gioGuardInit');
+  const before=await fingerprint(frame);
+  step='oude bestandsknop en deelbestand';
+  const chooserPromise=page.waitForEvent('filechooser',{timeout:15000});
+  await frame.locator('#dataguardpro').getByRole('button',{name:/Herstellen uit bestand/}).click();
+  const chooser=await chooserPromise;
+  await chooser.setFiles({name:'FICTIEF-oud-deelbestand.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({data:{uren:[]}}))});
+  await frame.waitForFunction(()=>document.getElementById('gioMasterCheck006')?.dataset.state==='invalid',null,{timeout:10000});
+  assert.equal(await frame.locator(restoreButton).count(),0);assert.equal(await fingerprint(frame),before);
+  pass('oud herstel','oude bestandsknop opent de veilige controle; deelbestand geweigerd zonder gegevenswijziging');
+  step='oude onvolledige export met ontbrekende bijlage';
+  const incomplete=structuredClone(transferBackup);incomplete.materiaal.find(x=>(x.omschrijving||x.oms)==='FICTIEVE PDF').bon='';
+  await importPreview(frame,'FICTIEF-oude-onvolledige-export.json',{data:incomplete,counts:{klanten:999}},'gioGuardRestoreFile');
+  assert.match(await frame.locator('#gioMasterCheck006').innerText(),/ONVOLLEDIG: 1/);
+  const declined=page.waitForEvent('dialog',{predicate:d=>d.type()==='confirm'&&/ONVOLLEDIG/i.test(d.message()),timeout:10000});
+  await frame.locator(restoreButton).click();await declined;assert.equal(await fingerprint(frame),before);
+  pass('oud herstel','ontbrekende bijlage in oude export vereist aparte toestemming en kan worden geweigerd');
+  step='lokale snapshot preview en annuleren';
+  const eye=frame.locator('#gioGuardBackups button[title="Back-up bekijken"]');
+  await eye.click();
+  const preview=await frame.locator('#gioMasterCheck006').innerText();
+  assert.match(preview,/Lokale back-up van/);assert.doesNotMatch(preview,/999/);
+  assert.equal(await fingerprint(frame),before);
+  await frame.locator('#gioMasterCheck006 button[onclick="gioSafeMasterCancel007()"]').click();
+  assert.equal(await fingerprint(frame),before);
+  pass('oud herstel','lokale snapshot gebruikt werkelijke aantallen en veilige preview; annuleren bewaart gegevens');
+  step='oude complete export herstellen';
+  const wrapped={exportedAt:'2026-12-29T19:10:00.000Z',version:'MOBILE DEV 016',counts:{klanten:999},data:transferBackup};
+  await importPreview(frame,'FICTIEF-oude-complete-export.json',wrapped,'gioGuardRestoreFile');
+  assert.doesNotMatch(await frame.locator('#gioMasterCheck006').innerText(),/999/);
+  diagnostics.allowRestore();await Promise.all([frame.waitForNavigation({waitUntil:'load',timeout:20000}),frame.locator(restoreButton).click()]);diagnostics.disallowRestore();
+  frame=await ready(page);
+  let r=await frame.evaluate(async()=>({active:window.data,full:await window.gioLoadIndexedDB(),prior:(await window.gioReadPreviousMasterRestore())?.data,blocked:JSON.parse(localStorage.getItem('gioCloudSyncMetaV027')||'{}').blocked,raw:localStorage.getItem('gioAutoBackupsV016')}));
+  verifyRecords(r.active,'old file current');verifyRecords(r.full,'old file full');
+  assert.ok(r.prior.projecten.some(x=>x.naam==='FICTIEF VOOR OUD HERSTEL'));assert.equal(r.blocked,true);assert.equal(r.raw,oldRaw);
+  pass('oud herstel','oude verpakte complete export hersteld met exacte bijlagen, vorige versie en geblokkeerde cloudsync');
+  step='lokale snapshot geforceerde cachefout en retry';
+  await openSection(frame,'dataguardpro','Stabiliteit & Back-up','gioGuardInit');
+  await frame.locator('#gioGuardBackups button[title="Back-up bekijken"]').click();
+  const beforeFault=await fingerprint(frame);
+  await frame.evaluate(()=>{const original=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){if(key==='gioBusinessPlannerData'){Storage.prototype.setItem=original;throw new DOMException('FICTIEVE quota-fout','QuotaExceededError')}return original.call(this,key,value)}});
+  const failureAlert=page.waitForEvent('dialog',{predicate:d=>d.type()==='alert'&&/Herstel gestopt/i.test(d.message()),timeout:15000});
+  diagnostics.allowRestore();await frame.locator(restoreButton).click();const failure=await failureAlert;diagnostics.disallowRestore();
+  assert.match(failure.message(),/behouden/);assert.equal(await fingerprint(frame),beforeFault);
+  assert.equal(await frame.evaluate(()=>localStorage.getItem('gioAutoBackupsV016')),oldRaw);
+  pass('oud herstel','geforceerde cachefout via lokale snapshot rolt terug en bewaart complete eerdere administratie');
+  diagnostics.allowRestore();await Promise.all([frame.waitForNavigation({waitUntil:'load',timeout:20000}),frame.locator(restoreButton).click()]);diagnostics.disallowRestore();
+  frame=await ready(page);r=await frame.evaluate(async()=>({active:window.data,full:await window.gioLoadIndexedDB(),prior:(await window.gioReadPreviousMasterRestore())?.data,blocked:JSON.parse(localStorage.getItem('gioCloudSyncMetaV027')||'{}').blocked,raw:localStorage.getItem('gioAutoBackupsV016')}));
+  verifyRecords(r.active,'old local snapshot active');verifyRecords(r.full,'old local snapshot full');verifyRecords(r.prior,'old local snapshot previous');
+  assert.ok(r.active.projecten.some(x=>x.naam==='FICTIEF UIT OUDE LOKALE BACK-UP'));assert.ok(!r.prior.projecten.some(x=>x.naam==='FICTIEF UIT OUDE LOKALE BACK-UP'));assert.equal(r.blocked,true);assert.equal(r.raw,oldRaw);
+  pass('oud herstel','lokale snapshot succesvol hersteld na retry; oude historie en vorige volledige PDF-versie behouden');
+ }catch(e){failures.push('oud herstel | '+step+' | '+e.message);console.error('FAIL oud herstel',step,e.message)}
+ finally{if(context)await context.close().catch(()=>{})}
+}
 async function main(){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gio-real-browser-'));
  try{
@@ -392,6 +462,7 @@ async function main(){
   await missingNameCase(origin,dir);
   await restoreCase(origin,dir);
   await historyCase(origin,dir);
+  await legacyRestoreCase(origin,dir);
   const writes=apiAttempts.filter(x=>x.method!=='GET'&&x.method!=='HEAD');
   if(writes.length) {failures.push('veiligheid | onbedoelde API-schrijfaanroep '+JSON.stringify(writes));console.error('FAIL: app attempted a write to stub API');}
   else pass('veiligheid','geen API-schrijfaanroepen, alle cloudroutes lokaal geweigerd');
