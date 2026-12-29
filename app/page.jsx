@@ -189,7 +189,7 @@ export default function Home() {
 
     const cloudPro=document.createElement('script');
     cloudPro.id='gio-cloud-sync-pro-js';
-    cloudPro.src='/gio-cloud-sync-pro.js?v=042';
+    cloudPro.src='/gio-cloud-sync-pro.js?v=043';
     cloudPro.defer=true;
     doc.body.appendChild(cloudPro);
 
@@ -256,7 +256,7 @@ export default function Home() {
       if (doc.getElementById('gio-safe-master-import-007-js')) return;
       const safeImport = doc.createElement('script');
       safeImport.id = 'gio-safe-master-import-007-js';
-      safeImport.src = '/gio-safe-master-import-007.js?v=008';
+      safeImport.src = '/gio-safe-master-import-007.js?v=009';
       doc.body.appendChild(safeImport);
     }, 8100);
 

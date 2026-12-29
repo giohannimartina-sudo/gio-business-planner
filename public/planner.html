@@ -715,6 +715,8 @@ function formatDateNL(d){if(!d)return '';let p=d.split('-');return p.length===3?
 // Keep the fast compact cache, but pair it with the exact full IndexedDB snapshot.
 // Never accept an older/different snapshot merely because an attachment name matches.
 const GIO_FULL_REV='gioFullSnapshotRevisionV1';
+const GIO_MASTER_JOURNAL='masterRestoreJournalV1',GIO_MASTER_PREVIOUS='masterRestorePreviousV1';
+const GIO_RESTORE_KEYS=[GIO_FULL_REV,'gioTestBetaald','gioBusinessPlannerData','gioPlannerLastUpdate','gioLastSafeMasterImport','gioCloudSyncMetaV027','gioCloudPendingV027'];
 let gioStorageState='loading',gioStorageTask=Promise.resolve(),gioWriteTask=Promise.resolve(),gioLoadSerial=0,gioKnownCache=null,gioLegacyRecovered=false;
 function gioStorageMessage(state,message=''){
  gioStorageState=state;
@@ -729,12 +731,12 @@ function gioOpenDB(){return new Promise((resolve,reject)=>{let q=indexedDB.open(
 async function gioReadFullSnapshot(){
  let db=await gioOpenDB();
  try{return await new Promise((resolve,reject)=>{
-  const tx=db.transaction('planner','readonly'),store=tx.objectStore('planner'),full=store.get('fullData'),rev=store.get('fullDataRevisionV1');
-  tx.oncomplete=()=>resolve({data:full.result||null,revision:rev.result||null});
+  const tx=db.transaction('planner','readonly'),store=tx.objectStore('planner'),full=store.get('fullData'),rev=store.get('fullDataRevisionV1'),journal=store.get(GIO_MASTER_JOURNAL);
+  tx.oncomplete=()=>resolve({data:full.result||null,revision:rev.result||null,journal:journal.result||null});
   tx.onerror=tx.onabort=()=>reject(tx.error||new Error('Browseropslag kon niet worden gelezen'));
  })}finally{db.close()}
 }
-async function gioLoadIndexedDB(){try{const stored=await gioReadFullSnapshot(),marker=localStorage.getItem(GIO_FULL_REV);return marker&&stored.revision!==marker?null:stored.data}catch(e){return null}}
+async function gioLoadIndexedDB(){try{const stored=await gioReadFullSnapshot(),marker=localStorage.getItem(GIO_FULL_REV);return stored.journal||marker&&stored.revision!==marker?null:stored.data}catch(e){return null}}
 function gioCompactData(source){
  let copy=JSON.parse(JSON.stringify(source||{}));
  function clean(v){
@@ -798,6 +800,7 @@ async function gioSaveIndexedDB(snapshot,marker){
  })}finally{db.close()}
 }
 function save(){
+ if(gioStorageState==='restoring')return false;
  if(gioStorageState==='loading'||gioStorageState==='blocked'){
   gioStorageBlock('Opslaan niet bevestigd: volledige browseropslag is nog niet veilig gecontroleerd. Wijzigingen staan mogelijk alleen in het geopende scherm.');
   return false;
@@ -825,6 +828,107 @@ function save(){
  }).catch(()=>{try{if(localStorage.getItem(GIO_FULL_REV)!==marker)return}catch(e){}gioStorageBlock('Volledige browseropslag mislukt.')});
  return true;
 }
+// MASTER-import: stage an undo journal in IndexedDB before changing either
+// cache. Full data and revision commit together; compact cache writes run
+// inside the final transaction callback. Never invoke the cloud save wrapper.
+function gioRestoreFields(){return Object.fromEntries(GIO_RESTORE_KEYS.map(k=>[k,localStorage.getItem(k)]))}
+function gioFieldsMatch(expected){return GIO_RESTORE_KEYS.every(k=>localStorage.getItem(k)===expected[k])}
+function gioWriteFields(fields,rollback=false){
+ // During rollback shrink/remove values first to release any occupied quota.
+ const keys=rollback?[...GIO_RESTORE_KEYS].sort((a,b)=>
+  ((fields[a]?.length||0)-(localStorage.getItem(a)?.length||0))-((fields[b]?.length||0)-(localStorage.getItem(b)?.length||0))):GIO_RESTORE_KEYS;
+ for(const k of keys){if(localStorage.getItem(k)===fields[k])continue;if(fields[k]===null)localStorage.removeItem(k);else localStorage.setItem(k,fields[k])}
+}
+function gioUndoFields(journal){
+ if(!GIO_RESTORE_KEYS.every(k=>localStorage.getItem(k)===journal.before[k]||localStorage.getItem(k)===journal.after[k]))throw new Error('Andere sessie wijzigde de herstelopslag.');
+ gioWriteFields(journal.before,true);
+ if(!gioFieldsMatch(journal.before))throw new Error('Oude cache kon niet worden bevestigd.');
+}
+async function gioMasterTransaction(action){
+ const db=await gioOpenDB();
+ try{return await new Promise((resolve,reject)=>{
+  const tx=db.transaction('planner','readwrite'),store=tx.objectStore('planner');
+  let error;
+  const abort=e=>{error=e;try{tx.abort()}catch(_){reject(e)}};
+  const journal=store.get(GIO_MASTER_JOURNAL),revision=store.get('fullDataRevisionV1');
+  revision.onsuccess=()=>{try{action(store,journal.result||null,revision.result||null,abort)}catch(e){abort(e)}};
+  tx.oncomplete=()=>resolve(true);
+  tx.onabort=()=>reject(error||tx.error||new Error('IndexedDB-herstel niet bevestigd.'));
+  tx.onerror=()=>{}; // request errors abort the transaction; wait for onabort
+ })}finally{db.close()}
+}
+async function gioRecoverMasterJournal(expected){
+ await gioMasterTransaction((store,journal,revision)=>{
+  if(!journal||journal.id!==expected.id||revision!==journal.priorRevision)throw new Error('Ongeldige of gewijzigde hersteljournal.');
+  gioUndoFields(journal);
+  store.delete(GIO_MASTER_JOURNAL);
+ });
+}
+window.gioRestoreLocalSnapshot=async source=>{
+ if(!await window.gioLocalStorageWait())throw new Error('Controleer eerst de lokale opslag.');
+ if(gioStorageState!=='ready'||window.gioCloudCanRestoreLocal&&!window.gioCloudCanRestoreLocal())throw new Error('Wacht tot de lokale opslag en cloudsynchronisatie klaar zijn.');
+ if(!gioKnownCache||!gioSameCache(gioKnownCache,gioCacheSnapshot())){gioStorageBlock('Een ander venster heeft de lokale administratie gewijzigd.');throw new Error('Herlaad eerst de actuele lokale versie.')}
+ gioStorageMessage('restoring','MASTER-backup wordt veilig lokaal hersteld…');
+ let journal,staged=false,cacheAttempted=false,previous,exact;
+ try{
+  exact=JSON.parse(JSON.stringify(source));previous=JSON.parse(JSON.stringify(data));
+  const compact=gioCompactData(exact),raw=JSON.stringify(compact),updated=String(Date.now()),id=updated+'-'+Math.random().toString(36).slice(2);
+  const marker=JSON.stringify({revision:id,updated,compacted:!gioStorageEqual(exact,compact)});
+  const before=gioRestoreFields();
+  const after={...before,[GIO_FULL_REV]:marker,gioTestBetaald:raw,gioBusinessPlannerData:raw,gioPlannerLastUpdate:updated,gioLastSafeMasterImport:new Date().toISOString(),
+   gioCloudSyncMetaV027:JSON.stringify({...JSON.parse(before.gioCloudSyncMetaV027||'{}'),protocol:3,token:id,blocked:true,dirty:true,localHash:null,lastAction:'master-import'}),gioCloudPendingV027:'1'};
+  const stored=await gioReadFullSnapshot();
+  if(stored.journal||!gioFieldsMatch(before)||!gioSameCache(gioKnownCache,gioCacheSnapshot())||before[GIO_FULL_REV]&&stored.revision!==before[GIO_FULL_REV])throw new Error('De huidige lokale herstelversie is niet eenduidig.');
+  journal={id,before,after,priorRevision:stored.revision};
+  await gioMasterTransaction((store,existing,revision)=>{
+   if(existing||revision!==journal.priorRevision||!gioFieldsMatch(before))throw new Error('Een ander venster wijzigde de lokale opslag.');
+   store.put(journal,GIO_MASTER_JOURNAL);
+  });
+  staged=true;
+  await gioMasterTransaction((store,existing,revision,abort)=>{
+   if(existing?.id!==id||revision!==journal.priorRevision||!gioFieldsMatch(before)||!gioStorageEqual(previous,data))throw new Error('De lokale administratie wijzigde tijdens het herstel.');
+   store.put(exact,'fullData');store.put(marker,'fullDataRevisionV1');
+   store.put({at:new Date().toISOString(),data:previous},GIO_MASTER_PREVIOUS);
+   const last=store.delete(GIO_MASTER_JOURNAL);
+   last.onsuccess=()=>{
+    try{
+     if(!gioFieldsMatch(before)||!gioStorageEqual(previous,data))throw new Error('De lokale administratie wijzigde tijdens het herstel.');
+     cacheAttempted=true;gioWriteFields(after);
+     if(!gioFieldsMatch(after))throw new Error('De nieuwe cache is niet bevestigd.');
+    }catch(e){if(cacheAttempted){try{gioUndoFields(journal)}catch(_){} }abort(e)}
+   };
+  });
+ }catch(e){
+  let preserved=false;
+  try{
+   if(staged){
+    if(cacheAttempted)gioUndoFields(journal);
+    await gioMasterTransaction((store,existing,revision)=>{
+     // If another tab already cleaned our journal, it must not be changed.
+     if(existing?.id===journal.id){
+      if(cacheAttempted&&(revision!==journal.priorRevision||!gioFieldsMatch(journal.before)))throw new Error('Eerdere snapshot is niet bevestigd.');
+      store.delete(GIO_MASTER_JOURNAL);
+     }
+    });
+   }
+   preserved=!!gioKnownCache&&gioSameCache(gioKnownCache,gioCacheSnapshot())&&(!journal||gioFieldsMatch(journal.before));
+  }catch(_){}
+  if(preserved)gioStorageMessage('ready');else gioStorageBlock('Herstel niet bevestigd; ga niet verder zonder controle van de eerdere versie.');
+  throw new Error((e?.message||'Herstel afgebroken')+(preserved?' De eerdere lokale administratie is behouden.':' De opslag is geblokkeerd voor controle.'));
+ }
+ // A successful IndexedDB commit already contains the previous full snapshot.
+ // If a concurrent tab now changes a cache field, do not claim a clean restore.
+ if(!gioFieldsMatch(journal.after)){gioStorageBlock('Andere sessie wijzigde de cache direct na herstel.');throw new Error('Herstel opgeslagen maar niet bevestigd; herlaad eerst.')}
+ data=exact;gioKnownCache=gioCacheSnapshot();gioLegacyRecovered=false;
+ gioStorageMessage('ready');return true;
+};
+window.gioReadPreviousMasterRestore=async()=>{
+ const db=await gioOpenDB();
+ try{return await new Promise((resolve,reject)=>{
+  const tx=db.transaction('planner','readonly'),q=tx.objectStore('planner').get(GIO_MASTER_PREVIOUS);
+  tx.oncomplete=()=>resolve(q.result||null);tx.onabort=tx.onerror=()=>reject(tx.error||new Error('Vorige herstelkopie niet leesbaar.'));
+ })}finally{db.close()}
+};
 function gioCheckLoadedSnapshot(cache){
  const serial=++gioLoadSerial;
  gioStorageMessage('loading','Volledige browseropslag controleren…');
@@ -836,7 +940,7 @@ function gioCheckLoadedSnapshot(cache){
   // transaction completes. Give the matching generation a bounded retry.
   for(let i=0;i<4;i++){
    try{stored=await gioReadFullSnapshot()}catch(e){break}
-   if(!cache.marker||stored.revision===cache.marker)break;
+   if(stored.journal||!cache.marker||stored.revision===cache.marker)break;
    if(i<3)await new Promise(r=>setTimeout(r,150));
   }
   if(serial!==gioLoadSerial)return;
@@ -845,6 +949,13 @@ function gioCheckLoadedSnapshot(cache){
   try{
    if(!gioSameCache(cache,gioCacheSnapshot())){gioStorageBlock('De lokale versie is tijdens de controle gewijzigd.');return}
    if(!stored){gioStorageBlock('Volledige browseropslag is niet bereikbaar.');return}
+   if(stored.journal){
+    // A previous tab may have stopped between the two storage engines.
+    // Revert only its own known values; do not overwrite a newer tab.
+    await gioRecoverMasterJournal(stored.journal);
+    gioStorageMessage('loading','Onderbroken herstel teruggedraaid. De eerdere lokale administratie wordt opnieuw geladen…');
+    location.reload();return;
+   }
    if(cache.marker&&(cache.revision.updated!==cache.updated||stored.revision!==cache.marker)){
     gioStorageBlock('De snelle cache en volledige opslag horen niet bij dezelfde versie.');return;
    }
@@ -877,7 +988,7 @@ function load(check=true){
  try{
   cache=gioCacheSnapshot();
   // Do not discard the only in-memory copy after an interrupted save.
-  if(gioStorageState==='blocked')return;
+  if(gioStorageState==='blocked'||gioStorageState==='restoring')return;
   if(gioStorageState==='saving'){gioWriteTask.then(()=>{if(gioStorageState==='saving')gioStorageBlock('De volledige opslag is niet bevestigd.');load(check)});return}
   if(cache.raw)data=JSON.parse(cache.raw);
  }catch(e){gioStorageBlock('De lokale cache kon niet worden gelezen.');return}

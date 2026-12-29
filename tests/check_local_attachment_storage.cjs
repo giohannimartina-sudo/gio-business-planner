@@ -20,24 +20,33 @@ function storage(raw=null,full=null,revision=null){
 }
 function browser(st,confirmAnswer=true){
  const fields=new Map(),messages=[],confirms=[];
- let renderCount=0;
+ let renderCount=0,reloads=0;
  const doc={getElementById:k=>fields.get(k)||null,createElement:()=>({setAttribute(){},style:{}}),body:{appendChild(x){fields.set(x.id,x)}}};
  // Requests and transaction completion are deliberately asynchronous.
  function transaction(name,mode){
   const tx={error:null};let pending=0,ended=false,timer,changes=new Map();
-  function finish(){clearTimeout(timer);timer=setTimeout(()=>{if(ended||pending)return;ended=true;for(const [k,v] of changes)st.idb.set(k,v);tx.oncomplete?.()},1)}
+  const deleted=Symbol('deleted');
+  function finish(){clearTimeout(timer);timer=setTimeout(()=>{
+   if(ended||pending)return;
+   if(st.failCommitOnce&&changes.has('fullData')){st.failCommitOnce=false;return fail()}
+   ended=true;for(const [k,v] of changes)v===deleted?st.idb.delete(k):st.idb.set(k,v);
+   tx.oncomplete?.();
+  },1)}
   function fail(){if(ended)return;ended=true;tx.error=new Error('fixture transaction failure');tx.onabort?.()}
+  function request(action){const q={};pending++;setTimeout(()=>{if(ended)return;try{q.result=action();q.onsuccess?.()}catch(e){return fail()}pending--;finish()},2);return q}
   const store={
-   get(k){const q={};pending++;setTimeout(()=>{if(ended)return;if(mode==='readonly'&&st.failRead)return fail();q.result=copy(st.idb.get(k));q.onsuccess?.();pending--;finish()},2);return q},
-   put(v,k){if(mode!=='readwrite')throw Error('readonly');if(st.failWrite){setTimeout(fail,0);return}changes.set(k,copy(v));finish()}
+   get(k){return request(()=>{if(mode==='readonly'&&st.failRead)throw Error('fixture read failure');return copy(st.idb.get(k))})},
+   put(v,k){if(mode!=='readwrite')throw Error('readonly');return request(()=>{if(st.failWrite)throw Error('fixture write failure');changes.set(k,copy(v));return k})},
+   delete(k){if(mode!=='readwrite')throw Error('readonly');return request(()=>{if(st.failWrite)throw Error('fixture write failure');changes.set(k,deleted)})}
   };
+  tx.abort=fail;
   tx.objectStore=()=>store;finish();return tx;
  }
  const db={transaction,close(){}};
  const idb={open(){const q={};setTimeout(()=>{q.result=db;q.onsuccess?.()},2);return q}};
- const c={data:copy(base),document:doc,indexedDB:idb,localStorage:{getItem:k=>st.local.get(k)??null,setItem:(k,v)=>st.local.set(k,String(v))},console,setTimeout,clearTimeout,confirm:m=>{confirms.push(m);return confirmAnswer},render:()=>{renderCount++;},initDates(){},ensureProject(){},currentUser:'',loginScreen:{style:{}},currentUserLabel:{},lastSync:{},Date,Math,JSON,Object,Array,String,Promise};
+ const c={data:copy(base),document:doc,indexedDB:idb,localStorage:{getItem:k=>st.local.get(k)??null,setItem:(k,v)=>{if(st.failLocalKeyOnce===k){delete st.failLocalKeyOnce;throw Error('fixture cache quota')}st.local.set(k,String(v))},removeItem:k=>st.local.delete(k)},location:{reload(){reloads++}},console,setTimeout,clearTimeout,confirm:m=>{confirms.push(m);return confirmAnswer},render:()=>{renderCount++;},initDates(){},ensureProject(){},currentUser:'',loginScreen:{style:{}},currentUserLabel:{},lastSync:{},Date,Math,JSON,Object,Array,String,Promise};
  c.window=c;vm.createContext(c);vm.runInContext(src,c);
- return {c,confirms,get status(){return fields.get('gioLocalStorageWarning')?.textContent||''},get renders(){return renderCount}};
+ return {c,confirms,get status(){return fields.get('gioLocalStorageWarning')?.textContent||''},get renders(){return renderCount},get reloads(){return reloads}};
 }
 async function load(f){f.c.load();return f.c.gioLocalStorageWait()}
 (async()=>{
@@ -102,4 +111,50 @@ async function load(f){f.c.load();return f.c.gioLocalStorageWait()}
  f.c.load();assert.equal(f.c.data.uren.length,1);
  st=storage(compact,base,'current');st.failRead=true;f=browser(st);assert.equal(await load(f),false);
  console.log('PASS: full local save, reload, large photos/PDFs, rapid saves, intentional deletion, stale tab, explicit legacy recovery, version mismatch, concurrent cache edit, early save and IDB failures.');
+ // MASTER transaction: restore a large exact document and retain the prior data.
+ st=storage(compact,base,'current');f=browser(st);assert.equal(await load(f),true);
+ const newData=copy(base);newData.uren.push({uren:17});newData.materiaal[0].pdf='data:application/pdf;base64,'+'C'.repeat(3900000);
+ const oldActive=copy(f.c.data);
+ assert.equal(await f.c.gioRestoreLocalSnapshot(newData),true);
+ assert.equal(f.c.data.materiaal[0].pdf,newData.materiaal[0].pdf);
+ assert.equal(st.idb.get('fullData').materiaal[0].pdf,newData.materiaal[0].pdf);
+ assert.equal(JSON.parse(st.local.get('gioTestBetaald')).materiaal[0].pdf,'');
+ assert.equal(st.idb.get(idbRev),st.local.get(marker));
+ assert.deepEqual((await f.c.gioReadPreviousMasterRestore()).data,oldActive);
+ assert.equal(JSON.parse(st.local.get('gioCloudSyncMetaV027')).blocked,true);
+ assert.equal(st.local.get('gioCloudPendingV027'),'1');
+ assert.equal(st.idb.has('masterRestoreJournalV1'),false);
+ f=browser(st);assert.equal(await load(f),true);assert.equal(f.c.data.materiaal[0].pdf,newData.materiaal[0].pdf);
+ // Failure on the second cache write rolls back the first write and marker.
+ // Failure after the cache writes but before IDB completes rolls back as well.
+ for(const fault of ['failLocalKeyOnce','failCommitOnce','failWrite']){
+  st=storage(compact,base,'current');f=browser(st);assert.equal(await load(f),true);
+  st.local.set('gioCloudSyncMetaV027',JSON.stringify({protocol:3,token:'original',blocked:false}));
+  st.local.set('gioCloudPendingV027','1');
+  const oldLocal=Object.fromEntries(st.local),oldIdb=Object.fromEntries(st.idb),oldData=copy(f.c.data);
+  st[fault]=fault==='failLocalKeyOnce'?'gioBusinessPlannerData':true;
+  await assert.rejects(f.c.gioRestoreLocalSnapshot(newData),/behouden/);
+  assert.deepEqual(Object.fromEntries(st.local),oldLocal,fault+' cache');
+  assert.deepEqual(Object.fromEntries(st.idb),oldIdb,fault+' IDB');
+  assert.deepEqual(copy(f.c.data),oldData,fault+' active');
+  assert.equal(await f.c.gioLocalStorageWait(),true);
+ }
+ // Simulate an interrupted transaction with a durable journal and a partly
+ // modified cache; fresh startup restores the exact earlier fields, then reloads.
+ st=storage(compact,base,'current');f=browser(st);assert.equal(await load(f),true);
+ const journalBefore=f.c.gioRestoreFields(),journalAfter={...journalBefore,[marker]:'{"revision":"interrupted","updated":"2","compacted":true}',gioTestBetaald:JSON.stringify({...compact,uren:[{uren:22}]}),gioPlannerLastUpdate:'2'};
+ st.idb.set('masterRestoreJournalV1',{id:'interrupted',priorRevision:st.idb.get(idbRev),before:journalBefore,after:journalAfter});
+ st.local.set(marker,journalAfter[marker]);st.local.set('gioTestBetaald',journalAfter.gioTestBetaald);
+ f=browser(st);assert.equal(await load(f),false);assert.equal(f.reloads,1);
+ assert.equal(st.idb.has('masterRestoreJournalV1'),false);
+ assert.equal(st.local.get(marker),journalBefore[marker]);assert.equal(st.local.get('gioTestBetaald'),journalBefore.gioTestBetaald);
+ f=browser(st);assert.equal(await load(f),true);assert.equal(f.c.data.materiaal[0].pdf,large);assert.equal(f.c.data.uren.length,0);
+ // A newer unrelated tab cache must not be overwritten by crash recovery.
+ st=storage(compact,base,'current');f=browser(st);assert.equal(await load(f),true);
+ const original=f.c.gioRestoreFields();st.idb.set('masterRestoreJournalV1',{id:'stale',priorRevision:st.idb.get(idbRev),before:original,after:{...original,gioPlannerLastUpdate:'3'}});
+ st.local.set('gioPlannerLastUpdate','another-tab');
+ f=browser(st);assert.equal(await load(f),false);assert.equal(f.reloads,0);
+ assert.equal(st.local.get('gioPlannerLastUpdate'),'another-tab');assert.equal(st.idb.has('masterRestoreJournalV1'),true);
+ console.log('PASS: MASTER restore large exact bytes, prior copy, cloud blocked, cache quota rollback, IDB commit abort rollback, interrupted journal recovery, unrelated tab protection.');
+
 })().catch(err=>{console.error(err);process.exit(1)});

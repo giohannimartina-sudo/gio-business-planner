@@ -284,15 +284,31 @@ async function restoreCase(origin,dir){
   const incomplete=structuredClone(transferBackup);const missing=incomplete.materiaal.find(x=>(x.omschrijving||x.oms)==='FICTIEVE PDF');missing.bon='';
   status=await importPreview(frame,'FICTIEF-deelbestand.json',incomplete);const txt=await status.innerText();
   if(!/onvolledig|ontbrekende bijlage|bijlage.*zonder inhoud/i.test(txt))restoreFail('ontbrekende bijlage','importvoorvertoning waarschuwt niet voor een benoemde maar ontbrekende PRO-bon');else pass('herstel','onvolledige bijlage expliciet gemeld');
-  assert.equal(await fingerprint(frame),before,'preview of incomplete attachment altered data');await frame.evaluate(()=>window.gioSafeMasterCancel007());
+  assert.equal(await fingerprint(frame),before,'preview of incomplete attachment altered data');
+  const incompleteDeclined=page.waitForEvent('dialog',{predicate:d=>d.type()==='confirm'&&/ONVOLLEDIG/i.test(d.message()),timeout:10000});
+  await frame.locator(restoreButton).click();await incompleteDeclined;
+  assert.equal(await fingerprint(frame),before,'declining missing attachment loss must preserve local administration');pass('herstel','afzonderlijke waarschuwing voor ontbrekende bijlage kan worden geweigerd');
+  await frame.evaluate(()=>window.gioSafeMasterCancel007());
   step='echte desktop-export controleren en annuleren';
   status=await importPreview(frame,'FICTIEF-desktop-export.json',transferBackup);assert.equal(await frame.locator(restoreButton).count(),1);assert.equal(await fingerprint(frame),before,'preview changed active data');
   await status.locator('button[onclick="gioSafeMasterCancel007()"]').click();assert.equal(await fingerprint(frame),before,'cancel altered prior administration');
   await importPreview(frame,'FICTIEF-desktop-export-opnieuw.json',transferBackup);
   const declined=page.waitForEvent('dialog',{predicate:d=>d.type()==='confirm',timeout:10000});await frame.locator(restoreButton).click();await declined;assert.equal(await fingerprint(frame),before,'declined restore altered prior administration');pass('herstel','desktop-export gecontroleerd; annuleren en geweigerde bevestiging bewaren lokale gegevens');
+  step='geforceerde cachefout tijdens herstel';
+  await frame.evaluate(()=>{
+   const original=Storage.prototype.setItem;
+   Storage.prototype.setItem=function(key,value){if(key==='gioBusinessPlannerData'){Storage.prototype.setItem=original;throw new DOMException('FICTIEVE quota-fout','QuotaExceededError')}return original.call(this,key,value)};
+  });
+  const failureAlert=page.waitForEvent('dialog',{predicate:d=>d.type()==='alert'&&/Herstel gestopt/i.test(d.message()),timeout:15000});
+  diagnostics.allowRestore();await frame.locator(restoreButton).click();const failure=await failureAlert;diagnostics.disallowRestore();
+  assert.match(failure.message(),/behouden/i);assert.equal(await fingerprint(frame),before,'partial browser cache write was not rolled back');
+  assert.equal(await frame.evaluate(()=>window.gioLocalStorageWait()),true);pass('herstel','echte browser: geforceerde cachefout halverwege herstel laat de oude administratie intact');
   step='bevestigd herstel desktop naar mobiel';
   diagnostics.allowRestore();await Promise.all([frame.waitForNavigation({waitUntil:'load',timeout:20000}),frame.locator(restoreButton).click()]);diagnostics.disallowRestore();frame=await ready(page);
   const restored=await frame.evaluate(async()=>({active:window.data,full:await window.gioLoadIndexedDB()}));verifyRecords(restored.active,'restore mobile memory');verifyRecords(restored.full,'restore mobile IndexedDB');assert.ok(!restored.active.projecten.some(x=>x.naam==='FICTIEF LOKAAL VOOR HERSTEL'),'confirmed replace did not replace previous fixture');pass('herstel','desktop-export op apart mobiel browserprofiel hersteld met exacte PDF/foto en uren');
+  const rollback=await frame.evaluate(async()=>({previous:(await window.gioReadPreviousMasterRestore())?.data,blocked:JSON.parse(localStorage.getItem('gioCloudSyncMetaV027')||'{}').blocked,pending:localStorage.getItem('gioCloudPendingV027')}));
+  assert.ok(rollback.previous?.projecten.some(x=>x.naam==='FICTIEF LOKAAL VOOR HERSTEL'),'previous full snapshot not available');
+  assert.equal(rollback.blocked,true);assert.equal(rollback.pending,'1');pass('herstel','vorige lokale versie volledig bewaard en automatische cloudsync gepauzeerd');
   step='na herstel opslaan en herladen';await addMaterial(frame,null,'FICTIEF NA HERSTEL');await page.reload({waitUntil:'load',timeout:20000});frame=await ready(page);await verifySaved(frame,'after restore and new save');assert.ok(await frame.evaluate(()=>window.data.materiaal.some(x=>x.oms==='FICTIEF NA HERSTEL')));pass('herstel','na herstel nieuwe boeking bewaren en opnieuw herladen inclusief alle bijlagen');
   // An import that is larger than two copies of the localStorage quota must not
   // bypass the compact cache protocol. A failed operation must preserve prior data.

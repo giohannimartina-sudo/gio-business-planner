@@ -345,6 +345,7 @@ function inject(){
     nav.appendChild(b);
   }
 }
+window.gioCloudCanRestoreLocal=()=>!busy&&!applyingRemote&&!resumeTask;
 window.gioCloudPull=()=>pull(false);
 window.gioCloudRestore=()=>restoreSnapshot();
 window.gioCloudRenameDevice=()=>{const d=device();const n=prompt('Naam van dit apparaat:',d.name);if(n){d.name=String(n).trim().slice(0,60)||d.name;try{localStorage.setItem(DEVICE,JSON.stringify(d))}catch(e){}refresh();}};
