@@ -38,7 +38,7 @@ async function read(e){
   pending=d;pendingMissing=missing(d);const c=count(d);
   const warning=pendingMissing?`<div class="gioSafeWarn">⚠️ ONVOLLEDIG: ${pendingMissing} benoemde bijlage(n) zonder inhoud. Deze bestanden kunnen niet worden teruggezet. Alleen na afzonderlijke toestemming kan de administratie zonder deze bestanden worden hersteld.</div>`:'';
   box.innerHTML=`<div class="${pendingMissing?'gioSafeWarn':'gioSafeOk'}"><b>Back-up herkend: ${esc(f.name)}</b><br>${total(c)} records gevonden. Er is nog niets gewijzigd.</div>${warning}<div class="grid">${summary(c)}</div><button class="btn" onclick="gioSafeMasterRestore007()">✅ Nu correct herstellen in PRO</button> <button class="btn2" onclick="gioSafeMasterCancel007()">Annuleren</button><p><small>Alle huidige lokale gegevens worden vervangen. De vorige lokale versie wordt als herstelkopie in de browser bewaard. Automatische cloudsync wordt gepauzeerd tot een bewuste cloudcontrole.</small></p>`;
- }catch(err){if(seq!==reading)return;pending=null;pendingMissing=0;box.innerHTML=`<div class="gioSafeWarn">⚠️ ${esc(err.message)}</div>`}
+ }catch(err){if(seq!==reading)return;pending=null;pendingMissing=0;box.innerHTML=`<div class="gioSafeWarn">⚠️ ${esc(f.name)}: ${esc(err.message)}</div>`}
 }
 window.gioSafeMasterCancel007=()=>{if(restoring)return;reading++;pending=null;pendingMissing=0;if($('gioMasterCheck006'))$('gioMasterCheck006').textContent='Geannuleerd. Er is niets gewijzigd.'};
 window.gioSafeMasterRestore007=async()=>{

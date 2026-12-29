@@ -256,7 +256,7 @@ export default function Home() {
       if (doc.getElementById('gio-safe-master-import-007-js')) return;
       const safeImport = doc.createElement('script');
       safeImport.id = 'gio-safe-master-import-007-js';
-      safeImport.src = '/gio-safe-master-import-007.js?v=009';
+      safeImport.src = '/gio-safe-master-import-007.js?v=010';
       doc.body.appendChild(safeImport);
     }, 8100);
 
