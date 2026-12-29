@@ -17,7 +17,7 @@ concurrency:
 jobs:
   browser:
     if: github.ref == 'refs/heads/test/gio-factuur-sjabloon-2026-12-21'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
