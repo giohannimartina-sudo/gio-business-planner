@@ -116,6 +116,10 @@ global.fetch = async (input,opts={})=>{
   assert.deepEqual(projects(A),['FICTIEF PROJECT']);assert.deepEqual(projects(B),['FICTIEF PROJECT']);
   assert.equal(pending(A),false);assert.equal(pending(B),false);
   assert.equal(fakeDbCalls.filter(x=>x!=='GET').length,0);pass('desktop and mobile retrieve identical fictitious data, no write on pull');
+  // Failed/pending local attachment persistence must prevent both directions.
+  A.d.gioLocalStorageWait=async()=>false;A.d.gioLocalStorageCanSync=()=>false;
+  const guardedRequests=routeCalls.length;assert.equal(await A.d.gioCloudPull(),false);assert.equal(await A.d.gioCloudPush(),false);assert.equal(routeCalls.length,guardedRequests);
+  delete A.d.gioLocalStorageWait;delete A.d.gioLocalStorageCanSync;pass('unconfirmed browser storage blocks cloud pull and push');
   A.d.save();
   await until(()=>!pending(A));await sleep(150);
   assert.equal(fakeDbCalls.filter(x=>x!=='GET').length,0);pass('saving unchanged data does not advance the cloud revision');

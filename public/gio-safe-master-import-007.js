@@ -42,6 +42,7 @@ window.gioSafeMasterRestore007=()=>{
    // planner.html load() leest gioTestBetaald als eerste bron.
    localStorage.setItem('gioTestBetaald',JSON.stringify(exact));
    localStorage.setItem('gioBusinessPlannerData',JSON.stringify(exact));
+   localStorage.removeItem('gioFullSnapshotRevisionV1');
    localStorage.setItem('gioPlannerLastUpdate',String(Date.now()));
    localStorage.setItem('gioLastSafeMasterImport',new Date().toISOString());
    // Schrijf ook dezelfde fullData naar de IndexedDB-store die planner.html gebruikt.
@@ -52,7 +53,8 @@ window.gioSafeMasterRestore007=()=>{
      try{
        const db=req.result,tx=db.transaction('planner','readwrite');
        tx.objectStore('planner').put(exact,'fullData');
-       tx.oncomplete=()=>{alert('MASTER-backup correct hersteld in de echte PRO-opslag. Cloud is NIET overschreven.');location.reload()};
+       tx.objectStore('planner').delete('fullDataRevisionV1');
+       tx.oncomplete=()=>{db.close();alert('MASTER-backup correct hersteld in de echte PRO-opslag. Cloud is NIET overschreven.');location.reload()};
        tx.onerror=()=>alert('Herstel gestopt bij IndexedDB: '+(tx.error?.message||'onbekende fout'));
      }catch(e){alert('Herstel gestopt: '+e.message)}
    };

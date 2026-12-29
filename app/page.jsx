@@ -100,7 +100,7 @@ export default function Home() {
 
     const guard = doc.createElement('script');
     guard.id = 'gio-data-guard-js';
-    guard.src = '/gio-data-guard.js?v=032';
+    guard.src = '/gio-data-guard.js?v=033';
     guard.defer = true;
     doc.body.appendChild(guard);
 
@@ -189,7 +189,7 @@ export default function Home() {
 
     const cloudPro=document.createElement('script');
     cloudPro.id='gio-cloud-sync-pro-js';
-    cloudPro.src='/gio-cloud-sync-pro.js?v=041';
+    cloudPro.src='/gio-cloud-sync-pro.js?v=042';
     cloudPro.defer=true;
     doc.body.appendChild(cloudPro);
 
@@ -256,7 +256,7 @@ export default function Home() {
       if (doc.getElementById('gio-safe-master-import-007-js')) return;
       const safeImport = doc.createElement('script');
       safeImport.id = 'gio-safe-master-import-007-js';
-      safeImport.src = '/gio-safe-master-import-007.js?v=007';
+      safeImport.src = '/gio-safe-master-import-007.js?v=008';
       doc.body.appendChild(safeImport);
     }, 8100);
 
@@ -265,7 +265,7 @@ export default function Home() {
       if (doc.getElementById('gio-backup-fix-008-js')) return;
       const backupFix = doc.createElement('script');
       backupFix.id = 'gio-backup-fix-008-js';
-      backupFix.src = '/gio-backup-fix-008.js?v=009';
+      backupFix.src = '/gio-backup-fix-008.js?v=010';
       doc.body.appendChild(backupFix);
     }, 8600);
   }, []);

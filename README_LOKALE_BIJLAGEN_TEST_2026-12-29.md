@@ -1,0 +1,14 @@
+# Volledige lokale opslag van bijlagen — 29 december 2026
+
+Lokale kandidaat, nog niet gepubliceerd. Doel: het herlaadpad naast de eerder gepubliceerde exportreparatie beveiligen.
+
+- De snelle localStorage-cache blijft compact; de volledige momentopname wordt met een versiemarker in één IndexedDB-transactie geschreven. Een schrijfactie is pas voor cloudsync gereed na bevestiging van die transactie. Opeenvolgende saves krijgen eigen momentopnames; een oudere queued save mag de nieuwere generatie niet overschrijven.
+- Bij opstarten/verversen wordt de volledige snapshot teruggelezen. Voor het nieuwe formaat moeten de cacheversie en de opgeslagen volledige versie exact bij elkaar horen, én de compacte representatie moet overeenkomen. Alleen lege velden die bij de gematchte grote data-URI horen worden hersteld; andere gegevens worden niet vervangen. Extra door initialisatie toegevoegde velden mogen behouden blijven.
+- Voor oudere opslag zonder betrouwbare versiemarker is expliciete toestemming vereist vóór het terugzetten van exact passende bijlagebytes in het actieve scherm. Die actie op zichzelf autoriseert geen cloudsync. Bewust verwijderde bijlagen uit een eerdere revisie komen niet automatisch terug.
+- Bij afwijkende versies, mislukte opslagtransacties of een stale tab wordt een waarschuwing getoond en opslag/sync fail-closed gepauzeerd. Een afgewezen wijziging kan alleen nog in het geopende geheugen staan: maak een reservekopie, niet blind herladen. Een export met niet-bevestigde browseropslag krijgt geen compleet MASTER-label. De bestaande expliciet bevestigde MASTER-import maakt de oude marker ongedaan.
+- Geen gewijzigde livegegevens of databasewrites. Niet gepubliceerd. De bestaande afzonderlijke preview bevat nog alleen de vorige back-upreparatie.
+
+## Verificatie
+- Alle 11 Node-testbestanden geslaagd, inclusief `check_local_attachment_storage.cjs` (gesimuleerde async IndexedDB), uitgebreid `check_backup_attachments.cjs` en `check_cloud_auto_resume.cjs` (fictieve SQLite/REST-backend, loopback).
+- Getest: opslaan en herstarten met fictieve grote PDF én foto, twee snelle saves, bewust verwijderen, oude sessie, versiemismatch, afwijkende records, lege/volledige legacy-opslag, weigering/acceptatie van herstel, gelijktijdige wijziging, voortijdige save, lees-/schrijffout, cloud-pull/push blokkeren bij onbevestigde lokale opslag en onvolledige exportmarkering.
+- Alle drie inline HTML-scripts syntactisch geparseerd. Geen echte Chrome/Android-proef: browserbinary ontbreekt in deze lokale omgeving. Er is geen volledige end-to-end integratie met de ontbrekende dynamisch geladen modules getest; de daadwerkelijke gebruikersflow en herstel bij browserquota/onderbreking moeten nog op een geïsoleerde preview worden getest. De 15 bestaande ontbrekende bijlageverwijzingen zijn niet teruggevonden. Een andere Vercel-origin heeft geen toegang tot de live-origin-opslag.

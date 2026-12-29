@@ -87,6 +87,7 @@ async function recordDirty(){
   }catch(e){if(seq===generation&&armedToken===token)blockSync(e.message);return false}
 }
 async function resumeJournal(){
+  if(window.gioLocalStorageWait&&!await window.gioLocalStorageWait()||window.gioLocalStorageCanSync&&!window.gioLocalStorageCanSync())return false;
   if(trusted())return true;
   if(armedRevision){disarm();return false}
   if(resumeTask)return resumeTask;
@@ -192,6 +193,7 @@ window.gioCloudReadCheck=async()=>{
   }catch(e){return {ok:false,hasMaster:false,readOnly:true,error:'Cloudcontrole tijdelijk niet beschikbaar.'}}
 };
 async function pull(silent=false){
+  if(window.gioLocalStorageWait&&!await window.gioLocalStorageWait()||window.gioLocalStorageCanSync&&!window.gioLocalStorageCanSync()){if(!silent)state('Controleer eerst de lokale browseropslag.','warn');return false}
   if(busy||!ensure())return false;
   const m=trusted();
   if(silent&&(!m||m.dirty||pending()||!m.localHash||editingForm()))return false;
@@ -230,7 +232,9 @@ async function pull(silent=false){
     // stops mid-operation it cannot resume automatically from an old journal.
     const transition={...meta(),blocked:true,dirty:true,localHash:null};
     if(!setMeta(transition))throw new Error('Synchronisatiecontrole kon niet worden opgeslagen; niets vervangen.');
+    if(window.gioLocalStorageCanSync&&!window.gioLocalStorageCanSync())throw new Error('Lokale browseropslag is tijdens ophalen gewijzigd.');
     replaceData(row.payload,silent);
+    if(window.gioLocalStorageWait&&!await window.gioLocalStorageWait())throw new Error('Volledige lokale opslag niet bevestigd; sync blijft gepauzeerd.');
     const after=localText(),updated=localStorage.getItem('gioPlannerLastUpdate'),token=meta().token;
     const hash=await fingerprint(after);
     if(meta().token!==token||!sameLocal(after,updated)){
@@ -245,6 +249,7 @@ async function pull(silent=false){
   finally{busy=false}
 }
 async function push(force=false,silent=false){
+  if(window.gioLocalStorageWait&&!await window.gioLocalStorageWait()||window.gioLocalStorageCanSync&&!window.gioLocalStorageCanSync()){if(!silent)state('Controleer eerst de lokale browseropslag.','warn');return false}
   if(busy||!ensure())return false;
   if(force){state('Geforceerd overschrijven is uitgeschakeld.','warn');return false}
   if(readOnly){if(!silent)state('Testmodus: cloudgegevens zijn alleen-lezen. Lokaal blijft alles bewaard.','warn');return false}
@@ -262,6 +267,7 @@ async function push(force=false,silent=false){
     const hash=await fingerprint(before);
     if(!trusted()||trusted().token!==m.token||!sameLocal(before,localUpdated))return false;
     if(hash!==m.localHash){blockSync('Lokale opslag wijkt af. Niets naar cloud gestuurd.');return false}
+    if(window.gioLocalStorageCanSync&&!window.gioLocalStorageCanSync())return false;
     if(!silent)state('Gegevens naar cloud sturen…');
     const {res,json}=await api('POST',{device_key:KEY,payload,base_updated_at:m.lastRemote,updated_by:device().name+' ('+device().id+')'});
     if(res.status===409){
@@ -369,7 +375,7 @@ function patchSave(){
   if(typeof old!=='function'||old.__cloud026)return;
   window.save=function(){
     const result=old.apply(this,arguments);
-    if(applyingRemote)return result;
+    if(applyingRemote||result===false)return result;
     // Never auto-send after an untracked or incomplete local restore.
     void recordDirty();
     refresh();

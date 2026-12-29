@@ -194,6 +194,7 @@ function wrapSave(){
   let timer=null;
   window.save=function(){
     const result=old.apply(this,arguments);
+    if(result===false)return result;
     clearTimeout(timer);
     timer=setTimeout(()=>{
       const last=localStorage.getItem('gioLastAutoBackup');

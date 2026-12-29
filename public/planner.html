@@ -712,9 +712,29 @@ function euro(v){return new Intl.NumberFormat('nl-NL',{style:'currency',currency
 function today(){return new Date().toISOString().slice(0,10)}
 function formatDateNL(d){if(!d)return '';let p=d.split('-');return p.length===3?p[2]+'/'+p[1]+'/'+p[0].slice(2):d}
 
-function gioOpenDB(){return new Promise((resolve,reject)=>{let q=indexedDB.open('GIOBusinessPlannerDB',1);q.onupgradeneeded=()=>{let db=q.result;if(!db.objectStoreNames.contains('planner'))db.createObjectStore('planner')};q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)})}
-async function gioSaveIndexedDB(){try{let db=await gioOpenDB();let tx=db.transaction('planner','readwrite');tx.objectStore('planner').put(data,'fullData')}catch(e){console.warn('IndexedDB opslaan mislukt',e)}}
-async function gioLoadIndexedDB(){try{let db=await gioOpenDB();return await new Promise((resolve,reject)=>{let tx=db.transaction('planner','readonly');let q=tx.objectStore('planner').get('fullData');q.onsuccess=()=>resolve(q.result||null);q.onerror=()=>reject(q.error)})}catch(e){return null}}
+// Keep the fast compact cache, but pair it with the exact full IndexedDB snapshot.
+// Never accept an older/different snapshot merely because an attachment name matches.
+const GIO_FULL_REV='gioFullSnapshotRevisionV1';
+let gioStorageState='loading',gioStorageTask=Promise.resolve(),gioWriteTask=Promise.resolve(),gioLoadSerial=0,gioKnownCache=null,gioLegacyRecovered=false;
+function gioStorageMessage(state,message=''){
+ gioStorageState=state;
+ let box=document.getElementById('gioLocalStorageWarning');
+ if(!box&&message){box=document.createElement('div');box.id='gioLocalStorageWarning';box.setAttribute('role','status');box.style.cssText='position:fixed;bottom:12px;left:12px;right:12px;z-index:9999;padding:12px;background:#4b3311;color:#fff4d0;border:1px solid #e8b44b;border-radius:8px;max-width:680px;margin:auto';document.body.appendChild(box)}
+ if(box){box.textContent=message;box.hidden=!message}
+}
+function gioStorageBlock(message){gioStorageMessage('blocked',message+' Maak een reservekopie; wis geen browsergegevens. Synchronisatie is gepauzeerd.')}
+window.gioLocalStorageCanSync=()=>gioStorageState==='ready'&&!gioLegacyRecovered;
+window.gioLocalStorageWait=async()=>{await gioStorageTask;await gioWriteTask;return gioStorageState==='ready'};
+function gioOpenDB(){return new Promise((resolve,reject)=>{let q=indexedDB.open('GIOBusinessPlannerDB',1);q.onupgradeneeded=()=>{let db=q.result;if(!db.objectStoreNames.contains('planner'))db.createObjectStore('planner')};q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);q.onblocked=()=>reject(new Error('Browseropslag is geblokkeerd'))})}
+async function gioReadFullSnapshot(){
+ let db=await gioOpenDB();
+ try{return await new Promise((resolve,reject)=>{
+  const tx=db.transaction('planner','readonly'),store=tx.objectStore('planner'),full=store.get('fullData'),rev=store.get('fullDataRevisionV1');
+  tx.oncomplete=()=>resolve({data:full.result||null,revision:rev.result||null});
+  tx.onerror=tx.onabort=()=>reject(tx.error||new Error('Browseropslag kon niet worden gelezen'));
+ })}finally{db.close()}
+}
+async function gioLoadIndexedDB(){try{const stored=await gioReadFullSnapshot(),marker=localStorage.getItem(GIO_FULL_REV);return marker&&stored.revision!==marker?null:stored.data}catch(e){return null}}
 function gioCompactData(source){
  let copy=JSON.parse(JSON.stringify(source||{}));
  function clean(v){
@@ -727,29 +747,140 @@ function gioCompactData(source){
  }
  clean(copy);return copy;
 }
+function gioStorageCanonical(v){
+ if(Array.isArray(v))return '['+v.map(gioStorageCanonical).join(',')+']';
+ if(v&&typeof v==='object')return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+gioStorageCanonical(v[k])).join(',')+'}';
+ return JSON.stringify(v);
+}
+function gioStorageEqual(a,b){return gioStorageCanonical(a)===gioStorageCanonical(b)}
+function gioCacheSnapshot(){
+ const raw=localStorage.getItem('gioTestBetaald')||localStorage.getItem('gioTestDesktop')||localStorage.getItem('gioPlannerDesktop')||localStorage.getItem('gioBusinessPlannerData')||localStorage.getItem('gioTestDesktop_v14')||null;
+ const marker=localStorage.getItem(GIO_FULL_REV);
+ return {raw,marker,revision:marker?JSON.parse(marker):null,updated:localStorage.getItem('gioPlannerLastUpdate')};
+}
+function gioSameCache(a,b){return a.raw===b.raw&&a.marker===b.marker&&a.updated===b.updated}
+function gioHasLarge(d){return d&&!gioStorageEqual(d,gioCompactData(d))}
+// The raw cache and full snapshot must match exactly after compaction.
+// Initial UI renderers can add fields; only add the missing bytes to the
+// existing object, and reject existing-field changes or reordered arrays.
+function gioHydrationPatches(active,raw,full){
+ if(!gioStorageEqual(raw,gioCompactData(full)))return null;
+ const patches=[];
+ function walk(a,r,f){
+  if(!r||typeof r!=='object')return gioStorageEqual(a,r);
+  if(!a||typeof a!=='object'||Array.isArray(a)!==Array.isArray(r)||Array.isArray(r)!==Array.isArray(f))return false;
+  if(Array.isArray(r)&&a.length!==r.length)return false;
+  return Object.keys(r).every(k=>{
+   if(!Object.prototype.hasOwnProperty.call(a,k))return false;
+   if(r[k]===''&&typeof f[k]==='string'&&f[k].startsWith('data:')&&f[k].length>50000){
+    if(a[k]===f[k])return true;
+    if(a[k]!=='')return false;
+    patches.push({parent:a,key:k,value:f[k]});return true;
+   }
+   return walk(a[k],r[k],f[k]);
+  });
+ }
+ return walk(active,raw,full)?patches:null;
+}
+async function gioSaveIndexedDB(snapshot,marker){
+ const db=await gioOpenDB();
+ try{return await new Promise((resolve,reject)=>{
+  const tx=db.transaction('planner','readwrite'),store=tx.objectStore('planner');
+  // Wait for this transaction's turn before reading the current cache marker.
+  // An older queued tab may not overwrite a newer active snapshot.
+  const q=store.get('fullDataRevisionV1');let skipped=false;
+  q.onsuccess=()=>{
+   if(localStorage.getItem(GIO_FULL_REV)!==marker){skipped=true;return}
+   store.put(snapshot,'fullData');store.put(marker,'fullDataRevisionV1');
+  };
+  tx.oncomplete=()=>resolve(!skipped);
+  tx.onerror=tx.onabort=()=>reject(tx.error||new Error('Volledige browseropslag niet bevestigd'));
+ })}finally{db.close()}
+}
 function save(){
- localStorage.setItem('gioPlannerLastUpdate',String(Date.now()));
+ if(gioStorageState==='loading'||gioStorageState==='blocked'){
+  gioStorageBlock('Opslaan niet bevestigd: volledige browseropslag is nog niet veilig gecontroleerd. Wijzigingen staan mogelijk alleen in het geopende scherm.');
+  return false;
+ }
+ let snapshot,compact,marker;
  try{
-  let compact=gioCompactData(data);
+  if(!gioKnownCache||!gioSameCache(gioKnownCache,gioCacheSnapshot())){gioStorageBlock('Een ander venster heeft de lokale administratie gewijzigd.');return false;}
+  snapshot=JSON.parse(JSON.stringify(data));compact=gioCompactData(snapshot);
+  const updated=String(Date.now()),revision=updated+'-'+Math.random().toString(36).slice(2);
+  marker=JSON.stringify({revision,updated,compacted:!gioStorageEqual(snapshot,compact)});
+  // Mark the new generation before a cache write; a partial write never looks
+  // like an older, fully committed generation. A failed write is visible.
+  localStorage.setItem(GIO_FULL_REV,marker);
   localStorage.setItem('gioTestBetaald',JSON.stringify(compact));
   localStorage.setItem('gioBusinessPlannerData',JSON.stringify(compact));
- }catch(e){
-  console.warn('Lokale cache was vol; alleen minimale cache bewaard',e);
-  try{localStorage.setItem('gioBusinessPlannerData',JSON.stringify({versie:data.versie||'2.0',laatsteUpdate:Date.now()}))}catch(_){}
- }
- gioSaveIndexedDB();
+  localStorage.setItem('gioPlannerLastUpdate',updated);
+  gioKnownCache=gioCacheSnapshot();
+ }catch(e){gioStorageBlock('Lokale cache kon niet volledig worden opgeslagen.');return false}
+ gioStorageMessage('saving','Volledige browseropslag wordt bijgewerkt…');
+ const write=gioWriteTask.then(()=>gioSaveIndexedDB(snapshot,marker));
+ gioWriteTask=write.then(ok=>{
+  if(localStorage.getItem(GIO_FULL_REV)!==marker){if(gioKnownCache?.marker===marker)gioStorageBlock('Een ander venster wijzigde de lokale versie voordat het opslaan was bevestigd.');return}
+  if(gioStorageState!=='saving')return;
+  if(ok){gioLegacyRecovered=false;gioStorageMessage('ready')}else gioStorageBlock('Volledige browseropslag niet bevestigd.');
+ }).catch(()=>{try{if(localStorage.getItem(GIO_FULL_REV)!==marker)return}catch(e){}gioStorageBlock('Volledige browseropslag mislukt.')});
+ return true;
 }
-
+function gioCheckLoadedSnapshot(cache){
+ const serial=++gioLoadSerial;
+ gioStorageMessage('loading','Volledige browseropslag controleren…');
+ const raw=cache.raw?JSON.parse(cache.raw):null;
+ gioStorageTask=(async()=>{
+  await gioWriteTask;
+  let stored;
+  // Another tab can have written the compact cache just before its IDB
+  // transaction completes. Give the matching generation a bounded retry.
+  for(let i=0;i<4;i++){
+   try{stored=await gioReadFullSnapshot()}catch(e){break}
+   if(!cache.marker||stored.revision===cache.marker)break;
+   if(i<3)await new Promise(r=>setTimeout(r,150));
+  }
+  if(serial!==gioLoadSerial)return;
+  // A rejected save during the check must never be treated as confirmed.
+  if(gioStorageState!=='loading')return;
+  try{
+   if(!gioSameCache(cache,gioCacheSnapshot())){gioStorageBlock('De lokale versie is tijdens de controle gewijzigd.');return}
+   if(!stored){gioStorageBlock('Volledige browseropslag is niet bereikbaar.');return}
+   if(cache.marker&&(cache.revision.updated!==cache.updated||stored.revision!==cache.marker)){
+    gioStorageBlock('De snelle cache en volledige opslag horen niet bij dezelfde versie.');return;
+   }
+   if(!raw){if(stored.data)gioStorageBlock('Een oudere volledige opslag is aangetroffen zonder bijpassende cache.');else{gioKnownCache=cache;gioStorageMessage('ready')}return}
+   // A previous-format snapshot has no reliable revision marker. Only a
+   // structural match AND an explicit owner confirmation may recover it.
+   if(stored.data&&gioStorageEqual(raw,stored.data)){gioKnownCache=cache;gioStorageMessage('ready');return}
+   const patches=stored.data?gioHydrationPatches(data,raw,stored.data):null;
+   if(patches===null){
+    if(cache.marker||gioHasLarge(stored.data))gioStorageBlock('Een afwijkende volledige opslag is aangetroffen; niets is samengevoegd.');
+    else{gioKnownCache=cache;gioStorageMessage('ready')}
+    return;
+   }
+   if(patches.length){
+    if(!cache.marker&&stored.revision){gioStorageBlock('De volledige opslag heeft geen bijpassend cacheversienummer.');return}
+    if(!cache.marker&&!confirm(patches.length+' grote bijlageveld(en) uit een exact passende oudere lokale opslag terugzetten in het geopende scherm? Er wordt niets naar de cloud geschreven.')){
+     gioStorageBlock('Herstel van oudere bijlagen geannuleerd.');return;
+    }
+    if(!gioSameCache(cache,gioCacheSnapshot())||gioStorageState!=='loading'){gioStorageBlock('De lokale versie veranderde tijdens herstel.');return}
+    for(const patch of patches)patch.parent[patch.key]=patch.value;
+    if(!cache.marker)gioLegacyRecovered=true;
+    render();
+   }
+   gioKnownCache=cache;gioStorageMessage('ready',gioLegacyRecovered?'Bijlagen lokaal teruggevonden. Maak een reservekopie. Cloudsync wacht op een nieuwe, bevestigde lokale opslag.':'');
+  }catch(e){gioStorageBlock('Controle van volledige browseropslag mislukt.')}
+ })();
+}
 function load(check=true){
+ let cache;
  try{
-  let raw = localStorage.getItem('gioTestBetaald')
-        || localStorage.getItem('gioTestDesktop')
-        || localStorage.getItem('gioPlannerDesktop')
-        || localStorage.getItem('gioBusinessPlannerData')
-        || localStorage.getItem('gioTestDesktop_v14')
-        || null;
-  data = raw ? JSON.parse(raw) : data;
- }catch(e){}
+  cache=gioCacheSnapshot();
+  // Do not discard the only in-memory copy after an interrupted save.
+  if(gioStorageState==='blocked')return;
+  if(gioStorageState==='saving'){gioWriteTask.then(()=>{if(gioStorageState==='saving')gioStorageBlock('De volledige opslag is niet bevestigd.');load(check)});return}
+  if(cache.raw)data=JSON.parse(cache.raw);
+ }catch(e){gioStorageBlock('De lokale cache kon niet worden gelezen.');return}
  ['planning','uren','materiaal','leveranciers','materialen','vrijedagen','projecten','uitgaven','klanten','klantBetalingen'].forEach(k=>{if(!data[k])data[k]=[]}); if(!data.activeClock)data.activeClock=null;
  data.planning.forEach(x=>{ if(x.project && typeof ensureProject==='function') ensureProject(x.project,x.klant||''); });
  data.uren.forEach(x=>{ if(x.project && typeof ensureProject==='function') ensureProject(x.project,x.klant||''); });
@@ -757,6 +888,7 @@ function load(check=true){
  initDates();render();
  if(currentUser){loginScreen.style.display='none';currentUserLabel.innerText=currentUser}else if(check){loginScreen.style.display='flex'};
  lastSync.innerText=new Date().toLocaleString('nl-NL');
+ gioCheckLoadedSnapshot(cache);
 }
 function login(){if(loginPin.value!=="1234"){alert("Pincode klopt niet");return}currentUser=loginUser.value;localStorage.setItem("gioCurrentUser",currentUser);loginScreen.style.display="none";currentUserLabel.innerText=currentUser;refreshData()}
 function logout(){localStorage.removeItem("gioCurrentUser");currentUser="";loginScreen.style.display="flex"}
@@ -1105,7 +1237,7 @@ function migreerOudeData(){
 }
 
 function resetAlles(){if(confirm('Alle lokale gegevens verwijderen?')){localStorage.removeItem('gioTestBetaald');data={planning:[],uren:[],materiaal:[],leveranciers:[],materialen:[],vrijedagen:[],projecten:[],uitgaven:[],klanten:[],klantBetalingen:[],activeClock:null};render()}}
-window.addEventListener("storage",e=>{if(e.key==="gioTestBetaald"||e.key==="gioPlannerLastUpdate")refreshData()});
+let gioStorageRefreshTimer;window.addEventListener("storage",e=>{if(e.key==="gioTestBetaald"||e.key==="gioPlannerLastUpdate"||e.key===GIO_FULL_REV){clearTimeout(gioStorageRefreshTimer);gioStorageRefreshTimer=setTimeout(()=>refreshData(),80)}});
 document.addEventListener('DOMContentLoaded',()=>{load();berekenUren();editUrenModal.addEventListener('click',e=>{if(e.target===editUrenModal)closeUrenEdit()})});
 
 

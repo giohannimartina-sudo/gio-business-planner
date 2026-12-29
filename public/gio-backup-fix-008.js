@@ -30,6 +30,7 @@ let backingUp=false;
 async function backup(master){
  if(backingUp)return;backingUp=true;
  try{
+  const storageUnconfirmed=typeof window.gioLocalStorageWait==='function'&&!await window.gioLocalStorageWait();
   let d=getData(),c=counts(d),n=total(c);if(!d||!n){alert('Back-up gestopt: geen geladen administratie gevonden. Open de juiste PRO-administratie.');return;}
   const initial=JSON.stringify(d),absent=missing(d);
   if(absent&&typeof window.gioLoadIndexedDB==='function'){
@@ -42,12 +43,12 @@ async function backup(master){
     d=JSON.parse(JSON.stringify(stored));c=counts(d);n=total(c);
    }
   }
-  const left=missing(d),complete=left===0;
-  if(!complete&&!confirm(`Let op: ${left} bijlage(n) hebben een bestandsnaam maar geen inhoud. Toch een ONVOLLEDIGE reservekopie downloaden? De bestaande administratie blijft ongewijzigd.`))return;
+  const left=missing(d),complete=left===0&&!storageUnconfirmed;
+  if(!complete&&!confirm(`Let op: ${left} bijlage(n) hebben een bestandsnaam maar geen inhoud.${storageUnconfirmed?' De volledige browseropslag is niet bevestigd.':''} Toch een ONVOLLEDIGE reservekopie downloaden? De bestaande administratie blijft ongewijzigd.`))return;
   const file=`GIO_Business_Planner_PRO_${master?'MASTER_':''}${complete?'':'ONVOLLEDIG_'}Backup_${stamp()}.json`;
-  download(d,file);const h=history();h.unshift({at:new Date().toISOString(),records:n,file,counts:c,master:!!master,complete,missingAttachments:left});
+  download(d,file);const h=history();h.unshift({at:new Date().toISOString(),records:n,file,counts:c,master:!!master,complete,missingAttachments:left,storageUnconfirmed});
   try{setHistory(h);if(master&&complete)localStorage.setItem('gioLastMasterExport',new Date().toISOString());renderHistory();}catch(e){alert('Export gestart, maar exporthistorie kon niet worden opgeslagen. Controleer het downloadbestand.');}
-  const st=$('gioBackupStatus008');if(st)st.textContent=complete?`✅ ${master?'MASTER-export':'Back-up'} gemaakt: ${n} records · ${file}`:`⚠️ Onvolledige reservekopie gemaakt: ${left} ontbrekende bijlage(n) · ${file}`;
+  const st=$('gioBackupStatus008');if(st)st.textContent=complete?`✅ ${master?'MASTER-export':'Back-up'} gemaakt: ${n} records · ${file}`:`⚠️ Onvolledige reservekopie gemaakt: ${left} ontbrekende bijlage(n)${storageUnconfirmed?' · opslag niet bevestigd':''} · ${file}`;
  }catch(e){alert('Back-up gestopt: '+e.message)}finally{backingUp=false}
 }
 function check(){const d=getData(),c=counts(d),n=total(c),el=$('gioBackupStatus008');if(!n){el.textContent='⚠️ Geen administratie gevonden.';return}el.innerHTML=`${missing(d)?'⚠️ '+missing(d)+' bijlage(n) zonder inhoud · ':'✅ '}Gegevens gevonden: <b>${n} records</b><br>`+KEYS.map(k=>`${k}: ${c[k]}`).join(' · ')}
