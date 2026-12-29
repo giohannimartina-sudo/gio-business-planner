@@ -265,7 +265,7 @@ export default function Home() {
       if (doc.getElementById('gio-backup-fix-008-js')) return;
       const backupFix = doc.createElement('script');
       backupFix.id = 'gio-backup-fix-008-js';
-      backupFix.src = '/gio-backup-fix-008.js?v=010';
+      backupFix.src = '/gio-backup-fix-008.js?v=011';
       doc.body.appendChild(backupFix);
     }, 8600);
   }, []);

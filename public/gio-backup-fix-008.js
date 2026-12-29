@@ -5,7 +5,23 @@ const KEYS=['uren','klanten','facturen','offertes','planning','uitgaven','materi
 // The localStorage cache is deliberately compact and omits large data URIs.
 // A complete export must start with the actual application object, never that cache.
 function getData(){const d=window.data;if(!d||!['klanten','projecten','uren'].every(k=>Array.isArray(d[k])))return null;return JSON.parse(JSON.stringify(d))}
-function missing(d){return ['projecten','materiaal','uitgaven'].reduce((n,k)=>n+(Array.isArray(d?.[k])?d[k].filter(x=>x&&x.pdfNaam&&!x.pdf).length:0),0)}
+// Legacy records use pdfNaam/pdf; the PRO receipt forms use bonNaam/bon.
+// A legacy receipt number in bon is not an attachment. Only named files count,
+// and their payload must be embedded (not merely a filename or receipt number).
+const ATTACHMENTS=[['pdfNaam','pdf'],['bonNaam','bon']];
+function hasAttachment(value){
+ if(typeof value!=='string'||!value.startsWith('data:'))return false;
+ const comma=value.indexOf(',');return comma>=0&&value.slice(comma+1).trim().length>0;
+}
+function missing(d){let n=0;
+ for(const k of ['projecten','materiaal','uitgaven']){
+  if(!Array.isArray(d?.[k]))continue;
+  for(const x of d[k])if(x)for(const [name,field] of ATTACHMENTS){
+   if(String(x[name]??'').trim()&&!hasAttachment(x[field]))n++;
+  }
+ }
+ return n;
+}
 // Only supplement a deliberately compacted large data URI. Every other field,
 // array position and non-empty document must exactly match the active snapshot.
 // Reject an older/different IndexedDB administration rather than merging it.
@@ -51,7 +67,7 @@ async function backup(master){
   const st=$('gioBackupStatus008');if(st)st.textContent=complete?`✅ ${master?'MASTER-export':'Back-up'} gemaakt: ${n} records · ${file}`:`⚠️ Onvolledige reservekopie gemaakt: ${left} ontbrekende bijlage(n)${storageUnconfirmed?' · opslag niet bevestigd':''} · ${file}`;
  }catch(e){alert('Back-up gestopt: '+e.message)}finally{backingUp=false}
 }
-function check(){const d=getData(),c=counts(d),n=total(c),el=$('gioBackupStatus008');if(!n){el.textContent='⚠️ Geen administratie gevonden.';return}el.innerHTML=`${missing(d)?'⚠️ '+missing(d)+' bijlage(n) zonder inhoud · ':'✅ '}Gegevens gevonden: <b>${n} records</b><br>`+KEYS.map(k=>`${k}: ${c[k]}`).join(' · ')}
+function check(){const d=getData(),c=counts(d),n=total(c),el=$('gioBackupStatus008');if(!n){el.textContent='⚠️ Geen administratie gevonden.';return}const left=missing(d);el.innerHTML=`${left?'⚠️ '+left+' bijlage(n) zonder inhoud · ':'✅ '}Gegevens gevonden: <b>${n} records</b><br>`+KEYS.map(k=>`${k}: ${c[k]}`).join(' · ')}
 function patch(){const section=[...document.querySelectorAll('section,.page')].find(x=>/Stabiliteit.*Back-up PRO/i.test(x.textContent||''));if(!section)return false;const buttons=[...section.querySelectorAll('button')],b=buttons.find(x=>/Back-up nu/i.test(x.textContent)),exp=buttons.find(x=>/Complete export/i.test(x.textContent)),chk=buttons.find(x=>/Gegevens controleren/i.test(x.textContent));if(!b||!exp||!chk)return false;b.onclick=()=>backup(false);exp.onclick=()=>backup(true);chk.onclick=check;if(!$('gioBackupStatus008')){const top=b.closest('.card')||b.parentElement,s=document.createElement('div');s.id='gioBackupStatus008';s.className='gioBStatus';s.textContent='Back-up PRO 008 actief.';top.appendChild(s)}const auto=[...section.querySelectorAll('h2')].find(h=>/Automatische back-ups/i.test(h.textContent));if(auto&&!$('gioBackupHistory008')){const d=document.createElement('div');d.id='gioBackupHistory008';auto.parentElement.appendChild(d)}if(!$('gioBackupStyle008')){const st=document.createElement('style');st.id='gioBackupStyle008';st.textContent='.gioBStatus{margin-top:12px;padding:10px;border:1px solid #22c55e;border-radius:9px}.gioBRow{display:grid;grid-template-columns:220px 120px 1fr;gap:12px;padding:9px 0;border-bottom:1px solid #333}.gioBRow small{overflow-wrap:anywhere}@media(max-width:700px){.gioBRow{grid-template-columns:1fr}}';document.head.appendChild(st)}renderHistory();return true}
 let n=0;(function boot(){if(patch())return;if(++n<80)setTimeout(boot,250)})();
 })();
