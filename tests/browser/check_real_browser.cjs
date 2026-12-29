@@ -6,6 +6,7 @@ const os=require('node:os');
 const path=require('node:path');
 const http=require('node:http');
 const zlib=require('node:zlib');
+const {createHash}=require('node:crypto');
 const {chromium}=require('playwright');
 
 const root=path.resolve(__dirname,'../..');
@@ -41,8 +42,8 @@ const server=http.createServer((req,res)=>{
 });
 
 // Independently generated, valid non-sensitive binary fixtures (>50,000 data-URI characters).
-function samplePdf(){
- const stream='BT /F1 14 Tf 50 760 Td (FICTIEVE TESTBON - NIET BOEKEN) Tj ET\n'+('% fixture '+ 'x'.repeat(100)+'\n').repeat(1000);
+function samplePdf(repeats=1000){
+ const stream='BT /F1 14 Tf 50 760 Td (FICTIEVE TESTBON - NIET BOEKEN) Tj ET\n'+('% fixture '+ 'x'.repeat(100)+'\n').repeat(repeats);
  const parts=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>','<< /Length '+Buffer.byteLength(stream)+' >>\nstream\n'+stream+'endstream'];
  let s='%PDF-1.4\n',offsets=[0];
  for(const [i,p] of parts.entries()){offsets.push(Buffer.byteLength(s));s+=(i+1)+' 0 obj\n'+p+'\nendobj\n'}
@@ -67,6 +68,7 @@ assert.ok(dataPdf.length>50000&&dataPng.length>50000,'fixtures must exercise com
 const modes=[{name:'desktop',viewport:{width:1440,height:900}},{name:'mobiel',viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2}];
 const failures=[];
 const passed=[];
+let transferBackup=null;
 function pass(mode,step){const msg=mode+' | '+step;passed.push(msg);console.log('PASS',msg)}
 async function contextFor(profile,mode,origin){
  const context=await chromium.launchPersistentContext(profile,{headless:true,acceptDownloads:true,viewport:mode.viewport,isMobile:!!mode.isMobile,hasTouch:!!mode.hasTouch,deviceScaleFactor:mode.deviceScaleFactor||1,
@@ -89,14 +91,14 @@ async function contextFor(profile,mode,origin){
  return context;
 }
 function attachDiagnostics(page,mode){
- const errors=[];const dialogs=[];let acceptIncomplete=false;
+ const errors=[];const dialogs=[];let acceptIncomplete=false,acceptRestore=false;
  page.on('pageerror',error=>{const message=String(error.stack||error.message).slice(0,1500);errors.push(message);console.error('GIO_CI_PAGE_ERROR',mode,message)});
  page.on('console',message=>{if(message.text().includes('GIO_CI_STORAGE_GUARD'))console.warn(mode,message.text().slice(0,3000))});
  page.on('dialog',async dialog=>{
   dialogs.push({type:dialog.type(),message:dialog.message().slice(0,250)});
-  try{if(acceptIncomplete&&dialog.type()==='confirm'&&/ONVOLLEDIG/i.test(dialog.message()))await dialog.accept();else await dialog.dismiss()}catch{}
+  try{if(dialog.type()==='confirm'&&((acceptIncomplete&&/ONVOLLEDIG/i.test(dialog.message()))||(acceptRestore&&/Herstel de gecontroleerde MASTER-backup lokaal/i.test(dialog.message()))))await dialog.accept();else await dialog.dismiss()}catch{}
  });
- return {errors,dialogs,allowIncomplete:()=>{acceptIncomplete=true},disallowIncomplete:()=>{acceptIncomplete=false},mode};
+ return {errors,dialogs,allowIncomplete:()=>{acceptIncomplete=true},disallowIncomplete:()=>{acceptIncomplete=false},allowRestore:()=>{acceptRestore=true},disallowRestore:()=>{acceptRestore=false},mode};
 }
 async function ready(page){
  await page.locator('iframe').waitFor({state:'attached',timeout:15000});
@@ -220,7 +222,7 @@ async function runMode(mode,origin,dir){
   pass(mode.name,'weergave en navigatiescherm');
   step='fictief project en uren';await seed(frame,mode.name);pass(mode.name,step);
   step='grote PDF/foto via formulier';await addMaterial(frame,filePdf,'FICTIEVE PDF');await addPhoto(frame);await addLegacyPdf(frame);await verifySaved(frame,'eerste opslag');pass(mode.name,step);
-  step='export met echte download';const exported=await exportJson(frame,page);verifyRecords(exported.data,'download');assert.ok(!exported.name.includes('ONVOLLEDIG'),'complete fixture export marked incomplete');pass(mode.name,step);
+  step='export met echte download';const exported=await exportJson(frame,page);verifyRecords(exported.data,'download');assert.ok(!exported.name.includes('ONVOLLEDIG'),'complete fixture export marked incomplete');if(mode.name==='desktop')transferBackup=exported.data;pass(mode.name,step);
   step='online herladen/serviceworker cache';await frame.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));await page.reload({waitUntil:'load',timeout:20000});frame=await ready(page);await verifySaved(frame,'online herladen');pass(mode.name,step);
   // Wait for the app's own service worker, not a test network substitute.
   await frame.waitForFunction(async()=>!!navigator.serviceWorker.controller&&!!(await caches.match(new URL('/planner.html',location.origin)))&&!!(await caches.match(new URL('/',location.origin))),null,{timeout:15000});
@@ -247,6 +249,74 @@ async function missingNameCase(origin,dir){
  }catch(e){failures.push('negatief | ontbrekende PRO-bijlage | '+e.message);console.error('FAIL negatief',e.message)}
  finally{if(context)await context.close().catch(()=>{})}
 }
+// Read the actual browser persistence before and after import preview/cancellation.
+// Compare digests rather than dumping attachment contents on a failing assertion.
+async function fingerprint(frame){
+ const d=await frame.evaluate(async()=>({active:window.data,full:await window.gioLoadIndexedDB(),cache:localStorage.getItem('gioTestBetaald'),legacy:localStorage.getItem('gioBusinessPlannerData'),revision:localStorage.getItem('gioFullSnapshotRevisionV1'),updated:localStorage.getItem('gioPlannerLastUpdate')}));
+ return createHash('sha256').update(JSON.stringify(d)).digest('hex');
+}
+async function importPreview(frame,name,data){
+ const status=frame.locator('#gioMasterCheck006'),input=frame.locator('#gioMasterFile006');
+ await input.setInputFiles([]);const old=await status.innerHTML();
+ await input.setInputFiles({name,mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
+ await frame.waitForFunction(old=>document.getElementById('gioMasterCheck006')?.innerHTML!==old,old,{timeout:10000});
+ return status;
+}
+const restoreButton='#gioMasterCheck006 button[onclick="gioSafeMasterRestore007()"]';
+function restoreFail(step,msg){failures.push('herstel | '+step+' | '+msg);console.error('FAIL herstel',step,msg)}
+async function restoreCase(origin,dir){
+ let context,page,frame,diagnostics,step='initialisatie';
+ try{
+  assert.ok(transferBackup,'No real desktop export available for device-to-device restore');
+  context=await contextFor(path.join(dir,'restore-mobile'),modes[1],origin);
+  ({page,frame,diagnostics}=await preparePage(context,origin,'herstel mobiel'));
+  await seed(frame,'lokale administratie vóór herstel');
+  await frame.evaluate(()=>{window.data.projecten.push({naam:'FICTIEF LOKAAL VOOR HERSTEL',klant:'FICTIEF KLANT',status:'In uitvoering'});window.save()});await storageReady(frame);
+  await openSection(frame,'dataguardpro','Stabiliteit & Back-up','gioGuardInit');
+  await frame.locator('#gioMasterFile006').waitFor({state:'attached',timeout:8000});
+  const before=await fingerprint(frame);
+  step='ongeldige en onvolledige JSON';
+  let status=await importPreview(frame,'FICTIEF-ongeldig.json',{onbekend:[]});
+  assert.equal(await frame.locator(restoreButton).count(),0,'unrecognized schema must not offer restore');assert.equal(await fingerprint(frame),before);pass('herstel','ongeldig bestand geweigerd zonder gewijzigde opslag');
+  await importPreview(frame,'FICTIEF-lege-uren.json',{uren:[]});
+  if(await frame.locator(restoreButton).count())restoreFail('gedeeltelijke JSON','een bestand met uitsluitend een lege urenlijst biedt herstel aan van de hele administratie');else pass('herstel','gedeeltelijk bestand zonder administratie afgewezen');
+  assert.equal(await fingerprint(frame),before,'preview of partial JSON changed storage');await frame.evaluate(()=>window.gioSafeMasterCancel007());
+  const incomplete=structuredClone(transferBackup);const missing=incomplete.materiaal.find(x=>(x.omschrijving||x.oms)==='FICTIEVE PDF');missing.bon='';
+  status=await importPreview(frame,'FICTIEF-deelbestand.json',incomplete);const txt=await status.innerText();
+  if(!/onvolledig|ontbrekende bijlage|bijlage.*zonder inhoud/i.test(txt))restoreFail('ontbrekende bijlage','importvoorvertoning waarschuwt niet voor een benoemde maar ontbrekende PRO-bon');else pass('herstel','onvolledige bijlage expliciet gemeld');
+  assert.equal(await fingerprint(frame),before,'preview of incomplete attachment altered data');await frame.evaluate(()=>window.gioSafeMasterCancel007());
+  step='echte desktop-export controleren en annuleren';
+  status=await importPreview(frame,'FICTIEF-desktop-export.json',transferBackup);assert.equal(await frame.locator(restoreButton).count(),1);assert.equal(await fingerprint(frame),before,'preview changed active data');
+  await status.locator('button[onclick="gioSafeMasterCancel007()"]').click();assert.equal(await fingerprint(frame),before,'cancel altered prior administration');
+  await importPreview(frame,'FICTIEF-desktop-export-opnieuw.json',transferBackup);
+  const declined=page.waitForEvent('dialog',{predicate:d=>d.type()==='confirm',timeout:10000});await frame.locator(restoreButton).click();await declined;assert.equal(await fingerprint(frame),before,'declined restore altered prior administration');pass('herstel','desktop-export gecontroleerd; annuleren en geweigerde bevestiging bewaren lokale gegevens');
+  step='bevestigd herstel desktop naar mobiel';
+  diagnostics.allowRestore();await Promise.all([frame.waitForNavigation({waitUntil:'load',timeout:20000}),frame.locator(restoreButton).click()]);diagnostics.disallowRestore();frame=await ready(page);
+  const restored=await frame.evaluate(async()=>({active:window.data,full:await window.gioLoadIndexedDB()}));verifyRecords(restored.active,'restore mobile memory');verifyRecords(restored.full,'restore mobile IndexedDB');assert.ok(!restored.active.projecten.some(x=>x.naam==='FICTIEF LOKAAL VOOR HERSTEL'),'confirmed replace did not replace previous fixture');pass('herstel','desktop-export op apart mobiel browserprofiel hersteld met exacte PDF/foto en uren');
+  step='na herstel opslaan en herladen';await addMaterial(frame,null,'FICTIEF NA HERSTEL');await page.reload({waitUntil:'load',timeout:20000});frame=await ready(page);await verifySaved(frame,'after restore and new save');assert.ok(await frame.evaluate(()=>window.data.materiaal.some(x=>x.oms==='FICTIEF NA HERSTEL')));pass('herstel','na herstel nieuwe boeking bewaren en opnieuw herladen inclusief alle bijlagen');
+  // An import that is larger than two copies of the localStorage quota must not
+  // bypass the compact cache protocol. A failed operation must preserve prior data.
+  step='grote MASTER-import en foutafhandeling';
+  const big=structuredClone(transferBackup);const legacy=big.materiaal.find(x=>x.pdfNaam===filePdf.name);assert.ok(legacy);
+  const bigPdf=samplePdf(24000);legacy.pdf='data:application/pdf;base64,'+bigPdf.toString('base64');
+  const size=Buffer.byteLength(JSON.stringify(big));assert.ok(size>2800000&&size<4800000,'quota fixture size '+size);
+  await openSection(frame,'dataguardpro','Stabiliteit & Back-up','gioGuardInit');const beforeBig=await fingerprint(frame);
+  await importPreview(frame,'FICTIEF-grote-master.json',big);assert.equal(await fingerprint(frame),beforeBig,'large preview changed data');
+  diagnostics.allowRestore();const n=diagnostics.dialogs.length;
+  const nav=frame.waitForNavigation({waitUntil:'load',timeout:20000}).then(()=>true,()=>false);
+  await frame.locator(restoreButton).click();
+  for(let i=0;i<200&&!diagnostics.dialogs.slice(n).some(d=>d.type==='alert');i++)await new Promise(r=>setTimeout(r,50));
+  diagnostics.disallowRestore();const result=diagnostics.dialogs.slice(n).find(d=>d.type==='alert');
+  assert.ok(result,'large import did not produce a result');
+  if(!/correct hersteld/i.test(result.message)){
+   const unchanged=await fingerprint(frame)===beforeBig;restoreFail(step,'grote import niet gelukt; eerdere opslag '+(unchanged?'ongeschonden':'DEELS GEWIJZIGD')+'; '+result.message);return;
+  }
+  assert.ok(await nav,'successful large import did not reload');frame=await ready(page);
+  const values=await frame.evaluate(async()=>({active:window.data.materiaal.find(x=>x.pdfNaam==='FICTIEF-testbon.pdf')?.pdf,stored:(await window.gioLoadIndexedDB())?.materiaal.find(x=>x.pdfNaam==='FICTIEF-testbon.pdf')?.pdf,cache:JSON.parse(localStorage.getItem('gioTestBetaald')).materiaal.find(x=>x.pdfNaam==='FICTIEF-testbon.pdf')?.pdf}));
+  assert.ok(values.active===legacy.pdf&&values.stored===legacy.pdf,'large original bytes lost');assert.equal(values.cache,'','large cache must stay compact');pass('herstel','grote PDF boven dubbele cachequota volledig hersteld in IndexedDB');
+ }catch(e){restoreFail(step,e.message);if(diagnostics)console.error('Restore diagnostics:',JSON.stringify(diagnostics.dialogs.slice(-5)));}
+ finally{if(context)await context.close().catch(()=>{})}
+}
 async function main(){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gio-real-browser-'));
  try{
@@ -255,6 +325,7 @@ async function main(){
   console.log('Isolated loopback fixture; no real account, no network cloud. PDF bytes:',pdf.length,'PNG bytes:',png.length);
   for(const mode of modes)await runMode(mode,origin,dir);
   await missingNameCase(origin,dir);
+  await restoreCase(origin,dir);
   const writes=apiAttempts.filter(x=>x.method!=='GET'&&x.method!=='HEAD');
   if(writes.length) {failures.push('veiligheid | onbedoelde API-schrijfaanroep '+JSON.stringify(writes));console.error('FAIL: app attempted a write to stub API');}
   else pass('veiligheid','geen API-schrijfaanroepen, alle cloudroutes lokaal geweigerd');

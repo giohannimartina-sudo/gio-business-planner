@@ -11,7 +11,12 @@ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'gio-sync-test-'));
 const database=path.join(temp,'synthetic.sqlite');
 const db = new DatabaseSync(database);
 db.exec('PRAGMA journal_mode=WAL; DROP TABLE IF EXISTS sync_state; CREATE TABLE sync_state(device_key TEXT PRIMARY KEY,payload TEXT NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL);');
-const base = {klanten:[{naam:'FICTIEF A'}],projecten:[{naam:'FICTIEF PROJECT',klant:'FICTIEF A'}],uren:[],materiaal:[],uitgaven:[],medewerkers:[],ritten:[],facturen:[],offertes:[]};
+// Synthetic attachment transport fixtures: exact bytes matter, content rendering
+// is independently exercised by the real Chromium test using valid PDF/PNG files.
+const receipt='data:application/pdf;base64,'+Buffer.alloc(65536,65).toString('base64');
+const photo='data:image/png;base64,'+Buffer.alloc(65536,90).toString('base64');
+const base = {klanten:[{naam:'FICTIEF A'}],projecten:[{naam:'FICTIEF PROJECT',klant:'FICTIEF A'}],uren:[],materiaal:[{id:'FICTIEF-BON',bonNaam:'FICTIEVE.pdf',bon:receipt}],uitgaven:[{id:'FICTIEF-FOTO',bonNaam:'FICTIEVE.png',bon:photo}],medewerkers:[],ritten:[],facturen:[],offertes:[]};
+function attachments(d,label){assert.equal(d.materiaal.find(x=>x.id==='FICTIEF-BON')?.bon,receipt,label+' PDF bytes missing');assert.equal(d.uitgaven.find(x=>x.id==='FICTIEF-FOTO')?.bon,photo,label+' photo bytes missing');}
 const initialRevision = '2026-12-22T10:00:00.123456+00:00';
 db.prepare('INSERT INTO sync_state VALUES(?,?,?,?)').run('gio-master',JSON.stringify(base),initialRevision,'testfixture');
 const row = () => { const r=db.prepare('SELECT * FROM sync_state WHERE device_key=?').get('gio-master');return r?{...r,payload:JSON.parse(r.payload)}:null; };
@@ -113,7 +118,7 @@ global.fetch = async (input,opts={})=>{
   await sleep(100);
   const noToken=await request('GET','/api/gio-sync');assert.equal(noToken.status,401);pass('unauthenticated client blocked');
   assert.equal(await A.d.gioCloudPull(),true);assert.equal(await B.d.gioCloudPull(),true);
-  assert.deepEqual(projects(A),['FICTIEF PROJECT']);assert.deepEqual(projects(B),['FICTIEF PROJECT']);
+  assert.deepEqual(projects(A),['FICTIEF PROJECT']);assert.deepEqual(projects(B),['FICTIEF PROJECT']);attachments(A.d.data,'initial desktop pull');attachments(B.d.data,'initial mobile pull');
   assert.equal(pending(A),false);assert.equal(pending(B),false);
   assert.equal(fakeDbCalls.filter(x=>x!=='GET').length,0);pass('desktop and mobile retrieve identical fictitious data, no write on pull');
   // Failed/pending local attachment persistence must prevent both directions.
@@ -126,13 +131,13 @@ global.fetch = async (input,opts={})=>{
   B.d.document.activeElement={tagName:'INPUT'};
   A.d.addFixtureProject('FICTIEF DESKTOP');
   assert.equal(pending(A),true);
-  await until(()=>cloudHas('FICTIEF DESKTOP'));await until(()=>!pending(A));pass('automatic save after local edit persists to isolated database');
+  await until(()=>cloudHas('FICTIEF DESKTOP'));await until(()=>!pending(A));attachments(row().payload,'auto write');pass('automatic save after local edit persists to isolated database with intact attachment bytes');
   await sleep(700);
   assert.ok(!projects(B).includes('FICTIEF DESKTOP'));pass('automatic pull is deferred while a form input is focused');
   B.d.document.activeElement=null;
   // Idle receiver picks up the new revision through its own scheduled tick.
   await until(()=>projects(B).includes('FICTIEF DESKTOP')&&journal(B).localHash&&!journal(B).blocked);
-  assert.equal(pending(B),false);pass('idle mobile automatically receives the desktop revision');
+  assert.equal(pending(B),false);attachments(B.d.data,'auto mobile pull');pass('idle mobile automatically receives the desktop revision and attachment bytes');
   // Simultaneous offline edits on the old base must not be overwritten on reconnect.
   B.d.setOnline(false);B.d.addFixtureProject('FICTIEF MOBIEL CONFLICT');
   await until(()=>JSON.parse(B.store.get('gioCloudSyncMetaV027')).localHash!==null);
@@ -148,7 +153,7 @@ global.fetch = async (input,opts={})=>{
   B.d.acceptConfirm=false;assert.equal(await B.d.gioCloudPull(),false);assert.ok(projects(B).includes('FICTIEF MOBIEL CONFLICT'));pass('cancel pull preserves unsent local change');
   B.d.acceptConfirm=true;assert.equal(await B.d.gioCloudPull(),true);
   const backup=JSON.parse(B.store.get('gioCloudLocalSnapshotV027')).data.projecten.map(x=>x.naam);
-  assert.ok(backup.includes('FICTIEF MOBIEL CONFLICT'));assert.ok(projects(B).includes('FICTIEF DESKTOP'));pass('confirmed pull preserves a local snapshot of unsent changes');
+  assert.ok(backup.includes('FICTIEF MOBIEL CONFLICT'));assert.ok(projects(B).includes('FICTIEF DESKTOP'));attachments(JSON.parse(B.store.get('gioCloudLocalSnapshotV027')).data,'conflict rescue snapshot');attachments(B.d.data,'post-conflict pull');pass('confirmed pull preserves a local snapshot of unsent changes and attachment bytes');
   A.d.setOnline(false);A.d.addFixtureProject('FICTIEF OFFLINE');
   await sleep(150);assert.equal(cloudHas('FICTIEF OFFLINE'),false);assert.equal(pending(A),true);
   A.d.setOnline(true);await until(()=>cloudHas('FICTIEF OFFLINE'));await until(()=>!pending(A));pass('offline edit stays local and syncs automatically on reconnect in same session');
@@ -179,7 +184,7 @@ global.fetch = async (input,opts={})=>{
   assert.equal(readonly.status,403);assert.deepEqual(row(),prev);pass('Vercel preview cannot write, including with allow-writes flag');
   // Verify persistence after opening a second real database connection.
   const reopened=new DatabaseSync(database);const persisted=reopened.prepare('SELECT updated_at,payload FROM sync_state WHERE device_key=?').get('gio-master');
-  assert.equal(persisted.updated_at,row().updated_at);assert.deepEqual(JSON.parse(persisted.payload),row().payload);reopened.close();pass('committed synthetic data survives reopening disk database');
+  assert.equal(persisted.updated_at,row().updated_at);assert.deepEqual(JSON.parse(persisted.payload),row().payload);attachments(JSON.parse(persisted.payload),'reopened database');reopened.close();pass('committed synthetic data and attachment bytes survive reopening disk database');
   assert.equal(findings.length,0);console.log(JSON.stringify({passed,findings,backend:'SQLite on disk with simulated Supabase REST and auth',network:'loopback only',requests:routeCalls.length,writes:fakeDbCalls.filter(x=>x==='PATCH'||x==='POST').length},null,2));
  }finally{A.d.stop();B.d.stop();await new Promise(r=>server.close(r));db.close();fs.rmSync(temp,{recursive:true,force:true});}
 })().catch(err=>{console.error(err);process.exitCode=1;});
