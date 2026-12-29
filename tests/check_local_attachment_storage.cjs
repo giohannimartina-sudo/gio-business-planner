@@ -75,6 +75,7 @@ async function load(f){f.c.load();return f.c.gioLocalStorageWait()}
  // A different tab saves since this tab loaded. Refuse stale save, not just stale attachment.
  let other=browser(st);assert.equal(await load(other),true);
  other.c.data.uren.push({uren:3});assert.equal(other.c.save(),true);assert.equal(await other.c.gioLocalStorageWait(),true);
+ assert.equal(f.c.gioLocalStorageCanSync(),false,'stale tab cannot send even before its next save');
  const before=st.local.get('gioTestBetaald');f.c.data.uren.push({uren:4});
  assert.equal(f.c.save(),false);assert.equal(st.local.get('gioTestBetaald'),before);
  assert.equal(await f.c.gioLocalStorageWait(),false);
@@ -139,6 +140,30 @@ async function load(f){f.c.load();return f.c.gioLocalStorageWait()}
   assert.deepEqual(copy(f.c.data),oldData,fault+' active');
   assert.equal(await f.c.gioLocalStorageWait(),true);
  }
+ // The cloud pull uses the same durable transaction, but stores its own
+ // prior snapshot and does not change the last manual MASTER-import timestamp.
+ st=storage(compact,base,'current');f=browser(st);assert.equal(await load(f),true);
+ assert.equal(await f.c.gioRestoreCloudSnapshot(newData,()=>true).catch(()=>false),false,'unapproved cloud operation rejected');
+ f.c.gioCloudCanApplyRemoteSnapshot=()=>true;
+ st.local.set('gioLastSafeMasterImport','previous-manual');
+ const beforeCloud=copy(f.c.data);
+ assert.equal(await f.c.gioRestoreCloudSnapshot(newData,()=>true),true);
+ assert.deepEqual((await f.c.gioReadPreviousCloudRestore()).data,beforeCloud);
+ assert.equal(await f.c.gioReadPreviousMasterRestore(),null);
+ assert.equal(st.local.get('gioLastSafeMasterImport'),'previous-manual');
+ assert.equal(JSON.parse(st.local.get('gioCloudSyncMetaV027')).lastAction,'cloud-pull-local');
+ assert.equal(JSON.parse(st.local.get('gioCloudSyncMetaV027')).blocked,true);
+ assert.equal(st.idb.get('fullData').materiaal[0].pdf,newData.materiaal[0].pdf);
+ for(const fault of ['failLocalKeyOnce','failCommitOnce']){
+  const oldLocal=Object.fromEntries(st.local),oldIdb=Object.fromEntries(st.idb),oldData=copy(f.c.data);
+  st[fault]=fault==='failLocalKeyOnce'?'gioBusinessPlannerData':true;
+  await assert.rejects(f.c.gioRestoreCloudSnapshot(base,()=>true),/behouden/);
+  assert.deepEqual(Object.fromEntries(st.local),oldLocal);assert.deepEqual(Object.fromEntries(st.idb),oldIdb);assert.deepEqual(copy(f.c.data),oldData);
+ }
+ let checks=0;await assert.rejects(f.c.gioRestoreCloudSnapshot(base,()=>++checks<3),/behouden/);
+ assert.equal(f.c.data.materiaal[0].pdf,newData.materiaal[0].pdf);
+ assert.deepEqual((await f.c.gioReadPreviousCloudRestore()).data,beforeCloud);
+ console.log('PASS: cloud pull uses independent full previous snapshot, transactional rollback, and stops if local state changes before commit.');
  // Simulate an interrupted transaction with a durable journal and a partly
  // modified cache; fresh startup restores the exact earlier fields, then reloads.
  st=storage(compact,base,'current');f=browser(st);assert.equal(await load(f),true);

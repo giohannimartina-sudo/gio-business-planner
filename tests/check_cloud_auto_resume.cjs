@@ -15,7 +15,7 @@ db.exec('PRAGMA journal_mode=WAL; DROP TABLE IF EXISTS sync_state; CREATE TABLE 
 // is independently exercised by the real Chromium test using valid PDF/PNG files.
 const receipt='data:application/pdf;base64,'+Buffer.alloc(65536,65).toString('base64');
 const photo='data:image/png;base64,'+Buffer.alloc(65536,90).toString('base64');
-const base = {klanten:[{naam:'FICTIEF A'}],projecten:[{naam:'FICTIEF PROJECT',klant:'FICTIEF A'}],uren:[],materiaal:[{id:'FICTIEF-BON',bonNaam:'FICTIEVE.pdf',bon:receipt}],uitgaven:[{id:'FICTIEF-FOTO',bonNaam:'FICTIEVE.png',bon:photo}],medewerkers:[],ritten:[],facturen:[],offertes:[]};
+const base = {klanten:[{naam:'FICTIEF A'}],projecten:[{naam:'FICTIEF PROJECT',klant:'FICTIEF A'}],uren:[],materiaal:[{id:'FICTIEF-BON',bonNaam:'FICTIEVE.pdf',bon:receipt}],uitgaven:[{id:'FICTIEF-FOTO',bonNaam:'FICTIEVE.png',bon:photo}],medewerkers:[],ritten:[],facturen:[],offertes:[],planning:[],vrijedagen:[],kmRegistraties:[],klantBetalingen:[]};
 function attachments(d,label){assert.equal(d.materiaal.find(x=>x.id==='FICTIEF-BON')?.bon,receipt,label+' PDF bytes missing');assert.equal(d.uitgaven.find(x=>x.id==='FICTIEF-FOTO')?.bon,photo,label+' photo bytes missing');}
 const initialRevision = '2026-12-22T10:00:00.123456+00:00';
 db.prepare('INSERT INTO sync_state VALUES(?,?,?,?)').run('gio-master',JSON.stringify(base),initialRevision,'testfixture');
@@ -85,13 +85,26 @@ global.fetch = async (input,opts={})=>{
  function createDevice(name, previous=null){
    const store=previous?.store||new Map(), events={}, timers=new Set(), statuses=[];
    const localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
-   const data=JSON.parse(localStorage.getItem('fixtureData')||'null')||{klanten:[],projecten:[],uren:[],materiaal:[],uitgaven:[],medewerkers:[],ritten:[],facturen:[]};
+   const data=JSON.parse(localStorage.getItem('fixtureData')||'null')||{klanten:[],projecten:[],uren:[],materiaal:[],uitgaven:[],medewerkers:[],ritten:[],facturen:[],offertes:[],planning:[],vrijedagen:[],kmRegistraties:[],klantBetalingen:[]};
    const emptyDoc={readyState:'complete',getElementById:()=>null,querySelector:()=>null};
    const device={
     data,localStorage,document:emptyDoc,navigator:{onLine:true,userAgent:name==='mobile'?'Android':'Desktop'},
     confirm:()=>device.acceptConfirm,prompt:()=>null,acceptConfirm:true,
     validCloudSession:async()=>({access_token:'sandbox-owner'}),
     save:()=>{localStorage.setItem('fixtureData',JSON.stringify(data));localStorage.setItem('gioPlannerLastUpdate',String(Date.now()));},
+    // Transaction seam only: actual IndexedDB/rollback is exercised separately
+    // by the storage regression and real browser tests.
+    gioRestoreCloudSnapshot:async(payload,canApply)=>{
+      if(!device.gioCloudCanApplyRemoteSnapshot()||!canApply()||device.failRestore)throw Error('fixture cloud transaction refused');
+      const prior=JSON.parse(JSON.stringify(data));
+      const revision=String(Date.now())+'-fixture';
+      store.set('fixtureCloudPrevious',JSON.stringify({at:new Date().toISOString(),data:prior}));
+      Object.keys(data).forEach(k=>delete data[k]);Object.assign(data,JSON.parse(JSON.stringify(payload)));
+      store.set('fixtureData',JSON.stringify(data));store.set('gioPlannerLastUpdate',revision);
+      store.set('gioCloudSyncMetaV027',JSON.stringify({...JSON.parse(store.get('gioCloudSyncMetaV027')||'{}'),protocol:3,token:revision,blocked:true,dirty:true,localHash:null,lastAction:'cloud-pull-local'}));
+      store.set('gioCloudPendingV027','1');return true;
+    },
+    gioReadPreviousCloudRestore:async()=>JSON.parse(store.get('fixtureCloudPrevious')||'null'),
     render:()=>{},cloudStatusMsg:t=>statuses.push(t),show:()=>{},
     fetch:async(path,opts)=>{if(!device.navigator.onLine)throw Error('offline');return request(opts.method,path,opts);},
     setTimeout:(fn,delay)=>{const t=setTimeout(()=>{timers.delete(t);fn();},Math.max(1,delay*0.02));timers.add(t);return t;},
@@ -126,9 +139,9 @@ global.fetch = async (input,opts={})=>{
   const guardedRequests=routeCalls.length;assert.equal(await A.d.gioCloudPull(),false);assert.equal(await A.d.gioCloudPush(),false);assert.equal(routeCalls.length,guardedRequests);
   delete A.d.gioLocalStorageWait;delete A.d.gioLocalStorageCanSync;pass('unconfirmed browser storage blocks cloud pull and push');
   const originalJournal=A.store.get('gioCloudSyncMetaV027'),originalLocal=JSON.stringify(A.d.data);
-  assert.equal(A.d.gioCloudRestore(),false);
+  assert.equal(await A.d.gioCloudRestore(),false);
   let sources;A.d.gioSafeMasterSources007=(descriptors,title)=>{sources=descriptors;assert.match(title,/cloud-herstelkopieën/);return true};
-  assert.equal(A.d.gioCloudRestore(),true);assert.deepEqual(Array.from(sources,x=>x.key),['gioCloudLocalSnapshotV027','gioCloudAutoSnapshotV030']);
+  assert.equal(await A.d.gioCloudRestore(),true);assert.deepEqual(Array.from(sources,x=>x.key),['cloudPullPreviousV1','gioCloudLocalSnapshotV027','gioCloudAutoSnapshotV030']);assert.ok(sources[0].snapshot.data);
   assert.equal(A.store.get('gioCloudSyncMetaV027'),originalJournal);assert.equal(JSON.stringify(A.d.data),originalLocal);
   delete A.d.gioSafeMasterSources007;pass('cloud local restore delegates to validated source chooser without writing data or journal');
   A.d.save();
@@ -165,8 +178,8 @@ global.fetch = async (input,opts={})=>{
   pass('older device cannot overwrite a newer revision; local edit and persistent conflict remain after restart');
   B.d.acceptConfirm=false;assert.equal(await B.d.gioCloudPull(),false);assert.ok(projects(B).includes('FICTIEF MOBIEL CONFLICT'));pass('cancel pull preserves unsent local change');
   B.d.acceptConfirm=true;assert.equal(await B.d.gioCloudPull(),true);
-  const backup=JSON.parse(B.store.get('gioCloudLocalSnapshotV027')).data.projecten.map(x=>x.naam);
-  assert.ok(backup.includes('FICTIEF MOBIEL CONFLICT'));assert.ok(projects(B).includes('FICTIEF DESKTOP'));attachments(JSON.parse(B.store.get('gioCloudLocalSnapshotV027')).data,'conflict rescue snapshot');attachments(B.d.data,'post-conflict pull');pass('confirmed pull preserves a local snapshot of unsent changes and attachment bytes');
+  const backup=JSON.parse(B.store.get('fixtureCloudPrevious')).data.projecten.map(x=>x.naam);
+  assert.ok(backup.includes('FICTIEF MOBIEL CONFLICT'));assert.ok(projects(B).includes('FICTIEF DESKTOP'));attachments(JSON.parse(B.store.get('fixtureCloudPrevious')).data,'conflict rescue snapshot');attachments(B.d.data,'post-conflict pull');pass('confirmed pull preserves a local snapshot of unsent changes and attachment bytes');
   A.d.setOnline(false);A.d.addFixtureProject('FICTIEF OFFLINE');
   await sleep(150);assert.equal(cloudHas('FICTIEF OFFLINE'),false);assert.equal(pending(A),true);
   A.d.setOnline(true);await until(()=>cloudHas('FICTIEF OFFLINE'));await until(()=>!pending(A));pass('offline edit stays local and syncs automatically on reconnect in same session');

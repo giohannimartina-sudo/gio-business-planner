@@ -91,14 +91,14 @@ async function contextFor(profile,mode,origin){
  return context;
 }
 function attachDiagnostics(page,mode){
- const errors=[];const dialogs=[];let acceptIncomplete=false,acceptRestore=false;
+ const errors=[];const dialogs=[];let acceptIncomplete=false,acceptRestore=false,acceptCloudPull=false;
  page.on('pageerror',error=>{const message=String(error.stack||error.message).slice(0,1500);errors.push(message);console.error('GIO_CI_PAGE_ERROR',mode,message)});
  page.on('console',message=>{if(message.text().includes('GIO_CI_STORAGE_GUARD'))console.warn(mode,message.text().slice(0,3000))});
  page.on('dialog',async dialog=>{
   dialogs.push({type:dialog.type(),message:dialog.message().slice(0,250)});
-  try{if(dialog.type()==='confirm'&&((acceptIncomplete&&/ONVOLLEDIG/i.test(dialog.message()))||(acceptRestore&&/Herstel de gecontroleerde MASTER-backup lokaal/i.test(dialog.message()))))await dialog.accept();else await dialog.dismiss()}catch{}
+  try{if(dialog.type()==='confirm'&&((acceptIncomplete&&/ONVOLLEDIG/i.test(dialog.message()))||(acceptRestore&&/Herstel de gecontroleerde MASTER-backup lokaal/i.test(dialog.message()))||(acceptCloudPull&&/Cloudversie van .*ophalen/i.test(dialog.message()))))await dialog.accept();else await dialog.dismiss()}catch{}
  });
- return {errors,dialogs,allowIncomplete:()=>{acceptIncomplete=true},disallowIncomplete:()=>{acceptIncomplete=false},allowRestore:()=>{acceptRestore=true},disallowRestore:()=>{acceptRestore=false},mode};
+ return {errors,dialogs,allowIncomplete:()=>{acceptIncomplete=true},disallowIncomplete:()=>{acceptIncomplete=false},allowRestore:()=>{acceptRestore=true},disallowRestore:()=>{acceptRestore=false},allowCloudPull:()=>{acceptCloudPull=true},disallowCloudPull:()=>{acceptCloudPull=false},mode};
 }
 async function ready(page){
  await page.locator('iframe').waitFor({state:'attached',timeout:15000});
@@ -519,6 +519,96 @@ async function legacyRestoreCase(origin,dir){
  }catch(e){failures.push('oud herstel | '+step+' | '+e.message);console.error('FAIL oud herstel',step,e.message)}
  finally{if(context)await context.close().catch(()=>{})}
 }
+async function cloudPullCase(origin,dir){
+ let context,step='initialisatie';
+ try{
+  assert.ok(transferBackup,'No real desktop export fixture');
+  context=await contextFor(path.join(dir,'cloud-pull'),modes[0],origin);
+  const {page,frame,diagnostics}=await preparePage(context,origin,'cloud ophalen');
+  const current=structuredClone(transferBackup);
+  current.projecten.push({...transferBackup.projecten[0],projectNr:'FICTIEF-CLOUD-LOCAL',naam:'FICTIEF LOKAAL VOOR CLOUD',archived:false});
+  await frame.evaluate(d=>{window.data=d;window.save()},current);await storageReady(frame);
+  step='oude resetknop';
+  await openSection(frame,'export','Back-up / Export');
+  assert.equal(await frame.locator('#export button[onclick="resetAlles()"]').count(),0);
+  const original=await fingerprint(frame);
+  assert.equal(await frame.evaluate(()=>window.resetAlles()),false);
+  assert.equal(await fingerprint(frame),original);
+  pass('cloud ophalen','oude resetknop verwijderd en achterliggende functie kan administratie niet wissen');
+  // Explicit local-only network fixture: no real login/credentials or cloud.
+  let response={updated_at:'2026-12-29T20:01:00Z',payload:{uren:[],klanten:[],projecten:[]}};
+  const cloudCalls=[];
+  await page.route(origin+'/api/gio-sync?*',async route=>{
+   cloudCalls.push(route.request().method());
+   if(route.request().method()!=='GET')return route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({error:'CI blocks writes'})});
+   return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({row:response,readOnly:true})});
+  });
+  await page.route(origin+'/api/gio-sync-test',async route=>{
+   cloudCalls.push(route.request().method());return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({ok:true,hasMaster:true,readOnly:true})});
+  });
+  await frame.evaluate(()=>{window.validCloudSession=async()=>({access_token:'FICTIEF-LOKALE-CI'});});
+  await openSection(frame,'cloudpro2','Cloud Sync & Data PRO');
+  step='gedeeltelijke cloudversie';
+  diagnostics.allowCloudPull();
+  assert.equal(await frame.evaluate(()=>window.gioCloudPull()),false);
+  assert.match(await frame.locator('#gioCloudState').innerText(),/Onvolledige cloudgegevens/);
+  assert.equal(await fingerprint(frame),original);assert.equal(await frame.evaluate(()=>window.gioReadPreviousCloudRestore()),null);
+  pass('cloud ophalen','gedeeltelijke cloudversie geweigerd vóór herstel, lokale administratie en opslag intact');
+  step='ontbrekende PDF en annuleren';
+  const missing=structuredClone(transferBackup);missing.materiaal.find(x=>(x.omschrijving||x.oms)==='FICTIEVE PDF').bon='';
+  response={...response,payload:missing};
+  assert.equal(await frame.evaluate(()=>window.gioCloudPull()),false);
+  assert.equal(await fingerprint(frame),original);assert.ok(diagnostics.dialogs.some(x=>x.type==='confirm'&&/ONVOLLEDIG/.test(x.message)));
+  pass('cloud ophalen','ontbrekende bijlage vereist aparte toestemming; weigering behoudt volledige eerdere data');
+  step='cachefout en rollback';
+  const remote=structuredClone(transferBackup);
+  remote.projecten.push({...transferBackup.projecten[0],projectNr:'FICTIEF-CLOUD-NEW',naam:'FICTIEF CLOUD NIEUW',archived:false});
+  response={...response,payload:remote};
+  const journalBefore=await frame.evaluate(()=>localStorage.getItem('gioCloudSyncMetaV027'));
+  await frame.evaluate(()=>{const original=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){if(key==='gioBusinessPlannerData'){Storage.prototype.setItem=original;throw new DOMException('FICTIEVE quota-fout','QuotaExceededError')}return original.call(this,key,value)}});
+  assert.equal(await frame.evaluate(()=>window.gioCloudPull()),false);
+  assert.match(await frame.locator('#gioCloudState').innerText(),/behouden/);
+  assert.equal(await fingerprint(frame),original);
+  assert.equal(await frame.evaluate(()=>localStorage.getItem('gioCloudSyncMetaV027')),journalBefore);
+  assert.equal(await frame.evaluate(()=>window.gioReadPreviousCloudRestore()),null);
+  pass('cloud ophalen','geforceerde cachefout in echte cloud-ophaalroute rolt terug zonder wijziging syncjournal');
+  step='geslaagd expliciet ophalen';
+  assert.equal(await frame.evaluate(()=>window.gioCloudPull()),true);
+  diagnostics.disallowCloudPull();
+  let r=await frame.evaluate(async()=>({active:window.data,full:await window.gioLoadIndexedDB(),prior:(await window.gioReadPreviousCloudRestore())?.data,manualPrior:await window.gioReadPreviousMasterRestore(),meta:JSON.parse(localStorage.getItem('gioCloudSyncMetaV027')||'{}')}));
+  verifyRecords(r.active,'cloud pull active');verifyRecords(r.full,'cloud pull full');verifyRecords(r.prior,'cloud pull prior');
+  assert.ok(r.active.projecten.some(x=>x.naam==='FICTIEF CLOUD NIEUW'));assert.ok(r.prior.projecten.some(x=>x.naam==='FICTIEF LOKAAL VOOR CLOUD'));assert.equal(r.manualPrior,null);
+  assert.equal(r.meta.blocked,false);assert.equal(r.meta.lastRemote,response.updated_at);
+  assert.equal(await frame.evaluate(()=>localStorage.getItem('gioCloudLocalSnapshotV027')),null);
+  pass('cloud ophalen','expliciet ophalen via echte IndexedDB-transactie met volledige eerdere lokale versie, intacte bijlagen en bevestigde revisie');
+  step='nieuwe cloud-herstelbron zichtbaar';
+  await frame.locator('#cloudpro2 button[onclick="gioCloudRestore()"]').click();
+  await frame.locator('#gioMasterCheck006').waitFor({state:'visible',timeout:10000});
+  assert.match(await frame.locator('#gioMasterCheck006').innerText(),/Laatste volledige lokale versie/);
+  await frame.locator('#gioMasterCheck006 button[onclick="gioSafeMasterSourceChoose007(0)"]').click();
+  assert.match(await frame.locator('#gioMasterCheck006').innerText(),/Laatste volledige lokale versie/);
+  await frame.locator('#gioMasterCheck006 button[onclick="gioSafeMasterCancel007()"]').click();
+  pass('cloud ophalen','nieuwe volledige IndexedDB-herstelkopie te kiezen via bestaande veilige Cloud-herstelknop');
+  step='automatisch ophalen na gesynchroniseerde versie';
+  const automatic=structuredClone(remote);automatic.projecten.push({...transferBackup.projecten[0],projectNr:'FICTIEF-CLOUD-AUTO',naam:'FICTIEF AUTOMATISCH',archived:false});
+  response={updated_at:'2026-12-29T20:02:00Z',payload:automatic};
+  await openSection(frame,'cloudpro2','Cloud Sync & Data PRO');
+  await frame.evaluate(()=>{document.activeElement?.blur?.();window.dispatchEvent(new Event('focus'))});
+  await frame.waitForFunction(()=>window.data.projecten.some(x=>x.naam==='FICTIEF AUTOMATISCH')&&JSON.parse(localStorage.getItem('gioCloudSyncMetaV027')||'{}').lastRemote==='2026-12-29T20:02:00Z',null,{timeout:15000});
+  r=await frame.evaluate(async()=>({active:window.data,full:await window.gioLoadIndexedDB(),prior:(await window.gioReadPreviousCloudRestore())?.data,meta:JSON.parse(localStorage.getItem('gioCloudSyncMetaV027')||'{}')}));
+  verifyRecords(r.active,'automatic active');verifyRecords(r.full,'automatic full');verifyRecords(r.prior,'automatic prior');assert.ok(r.prior.projecten.some(x=>x.naam==='FICTIEF CLOUD NIEUW'));assert.equal(r.meta.blocked,false);
+  pass('cloud ophalen','automatisch ophalen via dezelfde veilige transactie met intacte bijlagen en vorige versie');
+  step='automatische onvolledige cloudversie geblokkeerd';
+  const afterAuto=await fingerprint(frame);response={updated_at:'2026-12-29T20:03:00Z',payload:missing};
+  await frame.evaluate(()=>{document.activeElement?.blur?.();window.dispatchEvent(new Event('focus'))});
+  await frame.waitForFunction(()=>JSON.parse(localStorage.getItem('gioCloudSyncMetaV027')||'{}').blocked===true,null,{timeout:15000});
+  // Sync metadata is intentionally blocked; fingerprint measures actual records/storage, not metadata.
+  assert.equal(await fingerprint(frame),afterAuto);assert.match(await frame.locator('#gioCloudState').innerText(),/bijlage.*zonder inhoud/);
+  assert.ok(cloudCalls.length>=5);assert.ok(cloudCalls.every(x=>x==='GET'));
+  pass('cloud ophalen','automatisch ophalen met ontbrekende bijlage geblokkeerd; uitsluitend fictieve GET-verzoeken');
+ }catch(e){failures.push('cloud ophalen | '+step+' | '+e.message);console.error('FAIL cloud ophalen',step,e.message)}
+ finally{if(context)await context.close().catch(()=>{})}
+}
 async function main(){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gio-real-browser-'));
  try{
@@ -530,6 +620,7 @@ async function main(){
   await restoreCase(origin,dir);
   await historyCase(origin,dir);
   await legacyRestoreCase(origin,dir);
+  await cloudPullCase(origin,dir);
   const writes=apiAttempts.filter(x=>x.method!=='GET'&&x.method!=='HEAD');
   if(writes.length) {failures.push('veiligheid | onbedoelde API-schrijfaanroep '+JSON.stringify(writes));console.error('FAIL: app attempted a write to stub API');}
   else pass('veiligheid','geen API-schrijfaanroepen, alle cloudroutes lokaal geweigerd');

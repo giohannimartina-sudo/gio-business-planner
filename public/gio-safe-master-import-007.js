@@ -101,8 +101,8 @@ window.gioSafeMasterSources007=(descriptors,title)=>{
  const rows=[];
  for(const item of descriptors){
   try{
-   const raw=localStorage.getItem(item.key);if(raw===null)continue;
-   const parsed=JSON.parse(raw),d=JSON.parse(JSON.stringify(unpack(parsed)));
+   const raw=Object.prototype.hasOwnProperty.call(item,'snapshot')?item.snapshot:localStorage.getItem(item.key);if(raw==null)continue;
+   const parsed=typeof raw==='string'?JSON.parse(raw):raw,d=JSON.parse(JSON.stringify(unpack(parsed)));
    const stamp=parsed.at||parsed.createdAt||parsed.exportedAt;
    const name=item.name+(typeof stamp==='string'&&Number.isFinite(Date.parse(stamp))?' · '+new Date(stamp).toLocaleString('nl-NL'):'');
    const i=sources.push({d,name})-1;

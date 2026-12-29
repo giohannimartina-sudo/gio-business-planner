@@ -69,5 +69,8 @@ function idle(f){assert.equal(f.writes,0,'preview/cancel must not write storage'
  await f.c.gioSafeMasterRestore007();assert.deepEqual(f.restores[0],local);assert.equal(f.regular,0);
  f=fixture(false);vm.runInContext(legacy,f.c);f.c.backupJSON();f.c.migreerOudeData();f.c.importJSON(event('test.json',file));idle(f);assert.equal(f.alerts.length,3);
  let flags=[];f.c.gioSafeBackupExport008=master=>{flags.push(master);return true};assert.equal(f.c.backupJSON(),true);assert.equal(f.c.gioGuardDownloadAll(),true);assert.deepEqual(flags,[false,true]);
+ // Saved menu callbacks cannot erase data after the test reset is removed.
+ const reset=planner.slice(planner.indexOf('function resetAlles(){'),planner.indexOf('let gioStorageRefreshTimer'));
+ f=fixture(true,()=>true);vm.runInContext(reset,f.c);assert.equal(f.c.resetAlles(),false);idle(f);assert.match(f.alerts[0],/uitgeschakeld/);assert.doesNotMatch(planner,/onclick="resetAlles\(\)"/);
  console.log('PASS: both legacy routes fail closed, strict schema and ambiguity checks, old wrappers, actual counts, missing attachment consent, cancel, shared restore entry, late file race and immutable preview.');
 })().catch(err=>{console.error(err);process.exit(1)});

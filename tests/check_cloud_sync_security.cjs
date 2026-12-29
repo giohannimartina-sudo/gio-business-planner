@@ -4,7 +4,7 @@ const fs=require('node:fs'),vm=require('node:vm');
 const owner='11111111-1111-4111-8111-111111111111';
 const auth='https://loginproject.supabase.co', master='https://masterproject.supabase.co';
 const revision='2026-12-22T11:00:00.123456+00:00';
-const payload={klanten:[{naam:'Test'}],projecten:[],uren:[],offertes:[],facturen:[]};
+const payload={klanten:[{naam:'Test'}],projecten:[],uren:[],offertes:[],facturen:[],planning:[],uitgaven:[],materiaal:[],vrijedagen:[],kmRegistraties:[],klantBetalingen:[]};
 const req=(method='GET',body,token='owner',query='')=>new Request('https://example.test/api/gio-sync'+query,{method,headers:token?{Authorization:'Bearer '+token,'Content-Type':'application/json'}:{},...(body?{body:JSON.stringify(body)}:{})});
 function config(){Object.assign(process.env,{GIO_SYNC_OWNER_ID:owner,NEXT_PUBLIC_SUPABASE_URL:auth,NEXT_PUBLIC_SUPABASE_ANON_KEY:'test-public',SUPABASE_URL:master,SUPABASE_SECRET_KEY:'sb_secret_mock',GIO_SYNC_ALLOW_WRITES:'true',VERCEL_ENV:'production'})}
 let calls=[],row,writeRows,writeStatus;
@@ -47,10 +47,14 @@ test('server auth, no-store, read-only preview, strict atomic revisions and diag
 });
 test('client checks token, never auto-pulls, backs up explicit pull, never writes preview',async()=>{
  const local=new Map(),network=[], timers=[];
- const localData={klanten:[{naam:'Lokale test'}],projecten:[],uren:[]};
- let accept=false, session=null, failStore=false;
+ const localData={...structuredClone(payload),klanten:[{naam:'Lokale test'}]};
+ let accept=false, session=null, failStore=false, incoming=payload, prior=null, legacySaves=0;
  const mockDoc={getElementById:()=>null,readyState:'loading',addEventListener:()=>{}};
- const box={document:mockDoc,data:localData,navigator:{onLine:true,userAgent:'test'},localStorage:{getItem:k=>local.get(k)||null,setItem:(k,v)=>{if(failStore&&k==='gioCloudLocalSnapshotV027')throw Error('quota');local.set(k,v)},removeItem:k=>local.delete(k)},confirm:()=>accept,fetch:async(url,opts)=>{network.push({url,opts});return Response.json(url.includes('gio-sync-test')?{ok:true,hasMaster:true,readOnly:true}:{configured:true,row:{updated_at:revision,payload},readOnly:true})},save:()=>{},render:()=>{},validCloudSession:async()=>session,setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length},clearTimeout:()=>{},setInterval:()=>{},addEventListener:()=>{},console,Date,JSON,Math,Response,crypto:require('node:crypto').webcrypto,TextEncoder,Uint8Array};
+ const box={document:mockDoc,data:localData,navigator:{onLine:true,userAgent:'test'},localStorage:{getItem:k=>local.get(k)||null,setItem:(k,v)=>{if(failStore&&k==='gioCloudLocalSnapshotV027')throw Error('quota');local.set(k,v)},removeItem:k=>local.delete(k)},confirm:()=>accept,fetch:async(url,opts)=>{network.push({url,opts});return Response.json(url.includes('gio-sync-test')?{ok:true,hasMaster:true,readOnly:true}:{configured:true,row:{updated_at:revision,payload:incoming},readOnly:true})},save:()=>{legacySaves++},gioRestoreCloudSnapshot:async(p,guard)=>{
+ if(failStore||!guard()||!box.gioCloudCanApplyRemoteSnapshot())throw Error('fixture transaction failure');
+ prior=structuredClone(localData);Object.keys(localData).forEach(k=>delete localData[k]);Object.assign(localData,structuredClone(p));
+ local.set('gioCloudSyncMetaV027',JSON.stringify({protocol:3,token:'fixture',blocked:true,dirty:true,localHash:null}));local.set('gioCloudPendingV027','1');return true;
+ },render:()=>{},validCloudSession:async()=>session,setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length},clearTimeout:()=>{},setInterval:()=>{},addEventListener:()=>{},console,Date,JSON,Math,Response,crypto:require('node:crypto').webcrypto,TextEncoder,Uint8Array};
  box.window=box;vm.createContext(box);
  let src=fs.readFileSync(require('node:path').join(__dirname,'../public/gio-cloud-sync-pro.js'),'utf8');
  src=src.replace(/\}\)\(\);\s*$/,'window.__test={pull,push,patchSave,pending};})();');
@@ -59,8 +63,17 @@ test('client checks token, never auto-pulls, backs up explicit pull, never write
  session={access_token:'test-session'};
  await box.__test.pull(true);assert.equal(network.length,0);
  await box.gioCloudPull();assert.equal(localData.klanten[0].naam,'Lokale test');assert.equal(network.at(-1).opts.headers.Authorization,'Bearer test-session');
+ // The user can open a restore preview while token acquisition is in flight.
+ let release;box.validCloudSession=()=>new Promise(r=>release=r);
+ const beforeNetwork=network.length,waiting=box.gioCloudPull();
+ while(!release)await new Promise(r=>setImmediate(r));
+ box.gioSafeMasterPreviewActive007=()=>true;release(session);
+ assert.equal(await waiting,false);assert.equal(network.length,beforeNetwork);assert.equal(localData.klanten[0].naam,'Lokale test');
+ delete box.gioSafeMasterPreviewActive007;box.validCloudSession=async()=>session;
  accept=true;failStore=true;assert.equal(await box.gioCloudPull(),false);assert.equal(localData.klanten[0].naam,'Lokale test');
- failStore=false;box.__test.patchSave();assert.equal(await box.gioCloudPull(),true);assert.equal(localData.klanten[0].naam,'Test');assert.equal(JSON.parse(local.get('gioCloudLocalSnapshotV027')).data.klanten[0].naam,'Lokale test');
+ failStore=false;box.__test.patchSave();
+ incoming={uren:[],klanten:[],projecten:[]};assert.equal(await box.gioCloudPull(),false);assert.equal(localData.klanten[0].naam,'Lokale test');
+ incoming=payload;assert.equal(await box.gioCloudPull(),true);assert.equal(localData.klanten[0].naam,'Test');assert.equal(prior.klanten[0].naam,'Lokale test');assert.equal(legacySaves,0);
  assert.equal(box.__test.pending(),false);assert.equal(timers.length,0);
  box.save();assert.equal(box.__test.pending(),true);assert.equal(timers.length,0);
  assert.equal(await box.gioCloudPush(),false);assert.equal(await box.gioCloudForcePush(),false);
