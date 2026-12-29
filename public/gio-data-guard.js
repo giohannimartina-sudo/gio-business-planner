@@ -35,17 +35,43 @@ function getCounts(){
     facturen:data.facturen.length
   };
 }
+// The old key contains both real automatic snapshots and download-history
+// rows. Keep legacy contents in place and never treat metadata as a backup.
+function isAutoBackup(b){
+  return !!b&&typeof b==='object'&&!Array.isArray(b)&&typeof b.id==='string'&&b.id.length>0&&typeof b.createdAt==='string'&&Number.isFinite(Date.parse(b.createdAt))&&!!b.counts&&typeof b.counts==='object'&&!Array.isArray(b.counts)&&!!b.data&&typeof b.data==='object'&&!Array.isArray(b.data);
+}
+function isLegacyExport(b){
+  return !!b&&typeof b==='object'&&!Array.isArray(b)&&!Object.prototype.hasOwnProperty.call(b,'data')&&typeof b.at==='string'&&Number.isFinite(Date.parse(b.at))&&typeof b.file==='string'&&b.file.length>0&&Number.isInteger(b.records)&&b.records>=0;
+}
+function readBackupRows(){
+  const raw=localStorage.getItem(BACKUP_KEY),list=raw===null?[]:JSON.parse(raw);
+  if(!Array.isArray(list))throw new Error('Ongeldige lokale back-uphistorie.');
+  return list;
+}
 function getBackups(){
-  try{return JSON.parse(localStorage.getItem(BACKUP_KEY)||'[]')}catch(e){return[]}
+  try{return readBackupRows().filter(isAutoBackup)}catch(e){return[]}
+}
+// Used by readiness checks, which must count restorable snapshots only.
+window.gioGuardGetBackups=getBackups;
+function backupHistoryWarning(){
+  try{
+    const n=readBackupRows().filter(b=>!isAutoBackup(b)&&!isLegacyExport(b)).length;
+    return n? n+' oude, niet-herkende back-upverwijzing(en) blijven ongewijzigd bewaard.':'';
+  }catch(e){return 'De oude back-uphistorie is niet leesbaar. Er wordt niets overschreven.'}
 }
 function setBackups(list){
-  try{localStorage.setItem(BACKUP_KEY,JSON.stringify(list.slice(0,10)));return true}catch(e){return false}
+  try{
+    // Do not discard any old export rows or unknown entries. Keep the
+    // existing automatic snapshot key to avoid doubling large payloads.
+    const other=readBackupRows().filter(b=>!isAutoBackup(b));
+    localStorage.setItem(BACKUP_KEY,JSON.stringify([...list,...other]));return true;
+  }catch(e){return false}
 }
 function makeAutoBackup(reason='Automatisch'){
   const list=getBackups();
   const snap=snapshot(reason);
   list.unshift(snap);
-  const ok=setBackups(list);
+  const ok=setBackups(list.slice(0,10));
   if(ok){
     try{localStorage.setItem('gioLastAutoBackup',snap.createdAt)}catch(e){}
   }
@@ -123,7 +149,8 @@ function render(){
     st.className='gioGuardStatus ok';
     st.textContent='✅ De basiscontrole heeft geen ontbrekende koppelingen gevonden.';
   }
-  $('gioGuardBackups').innerHTML=backups.length?backups.map(b=>`<div class="gioGuardRow"><div><b>${new Date(b.createdAt).toLocaleString('nl-NL')}</b><br><small>${esc(b.reason)} • ${esc(b.version)} • ${b.counts.projecten||0} projecten • ${b.counts.klanten||0} klanten</small></div><div class="gioGuardActions"><button onclick="gioGuardPreviewBackup('${b.id}')">👁</button><button onclick="gioGuardDownloadBackup('${b.id}')">⬇️</button><button class="del" onclick="gioGuardDeleteBackup('${b.id}')">🗑️</button></div></div>`).join(''):'<div class="gioGuardRow">Nog geen automatische back-ups.</div>';
+  const warning=backupHistoryWarning();
+  $('gioGuardBackups').innerHTML=(backups.length?backups.map(b=>`<div class="gioGuardRow"><div><b>${new Date(b.createdAt).toLocaleString('nl-NL')}</b><br><small>${esc(b.reason)} • ${esc(b.version)} • ${esc(b.counts.projecten||0)} projecten • ${esc(b.counts.klanten||0)} klanten</small></div><div class="gioGuardActions"><button onclick="gioGuardPreviewBackup(${esc(JSON.stringify(b.id))})" title="Back-up bekijken">👁</button><button onclick="gioGuardDownloadBackup(${esc(JSON.stringify(b.id))})" title="Lokale back-up downloaden">⬇️</button><button class="del" onclick="gioGuardDeleteBackup(${esc(JSON.stringify(b.id))})" title="Lokale back-up verwijderen">🗑️</button></div></div>`).join(''):'<div class="gioGuardRow">Nog geen automatische back-ups.</div>')+(warning?`<div class="gioGuardStatus warn">⚠️ ${esc(warning)}</div>`:'');
 }
 window.gioGuardBackupNow=()=>{const ok=makeAutoBackup('Handmatig');alert(ok?'Back-up gemaakt.':'Back-up kon niet worden opgeslagen. Mogelijk is de browseropslag vol.')}
 window.gioGuardDownloadAll=()=>{
@@ -152,7 +179,7 @@ window.gioGuardDownloadBackup=id=>{
   const u=URL.createObjectURL(blob),a=document.createElement('a');
   a.href=u;a.download='GIO_LOCAL_BACKUP_'+b.createdAt.slice(0,10)+'_'+id+'.json';a.click();URL.revokeObjectURL(u);
 }
-window.gioGuardDeleteBackup=id=>{if(!confirm('Deze lokale back-up verwijderen?'))return;setBackups(getBackups().filter(x=>x.id!==id));render()}
+window.gioGuardDeleteBackup=id=>{const list=getBackups();if(!list.some(x=>x.id===id)||!confirm('Deze lokale back-up verwijderen?'))return;if(!setBackups(list.filter(x=>x.id!==id)))alert('Verwijderen niet gelukt. De eerdere back-ups zijn behouden.');render()}
 window.gioGuardRestoreFileClick=()=>$('gioGuardRestoreFile').click()
 window.gioGuardReadRestoreFile=e=>{
   const f=e.target.files?.[0];if(!f)return;

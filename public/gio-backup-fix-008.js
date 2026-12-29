@@ -1,6 +1,8 @@
 (function(){
 'use strict';
 const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LEGACY_BACKUPS='gioAutoBackupsV016',EXPORT_HISTORY='gioBackupExportHistoryV008';
 const KEYS=['uren','klanten','facturen','offertes','planning','uitgaven','materiaal','projecten','vrijedagen','kmRegistraties','klantBetalingen'];
 // The localStorage cache is deliberately compact and omits large data URIs.
 // A complete export must start with the actual application object, never that cache.
@@ -39,9 +41,36 @@ function counts(d){const c={};KEYS.forEach(k=>c[k]=Array.isArray(d&&d[k])?d[k].l
 function total(c){return Object.values(c).reduce((a,b)=>a+b,0)}
 function stamp(){const d=new Date(),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`}
 function download(obj,name){const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500)}
-function history(){try{return JSON.parse(localStorage.getItem('gioAutoBackupsV016')||'[]')}catch(e){return []}}
-function setHistory(h){localStorage.setItem('gioAutoBackupsV016',JSON.stringify(h.slice(0,20)))}
-function renderHistory(){const el=$('gioBackupHistory008');if(!el)return;const h=history();el.innerHTML=h.length?h.map(x=>`<div class="gioBRow"><b>${new Date(x.at).toLocaleString('nl-NL')}</b><span>${x.records} records${x.complete===false?' · ONVOLLEDIG':''}</span><small>${x.file}</small></div>`).join(''):'Nog geen back-up gemaakt in deze PRO-versie.'}
+function isExportRow(x){
+ return !!x&&typeof x==='object'&&!Array.isArray(x)&&!Object.prototype.hasOwnProperty.call(x,'data')&&typeof x.at==='string'&&Number.isFinite(Date.parse(x.at))&&typeof x.file==='string'&&x.file.length>0&&Number.isInteger(x.records)&&x.records>=0;
+}
+function historyRows(key){
+ const raw=localStorage.getItem(key),list=raw===null?[]:JSON.parse(raw);
+ if(!Array.isArray(list))throw new Error('Ongeldige exporthistorie.');
+ return list;
+}
+function history(){
+ const rows=[];let unreadable=false;
+ for(const key of [EXPORT_HISTORY,LEGACY_BACKUPS]){
+  try{rows.push(...historyRows(key).filter(isExportRow))}catch(e){unreadable=true}
+ }
+ const seen=new Set(),h=rows.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).filter(x=>{
+  const id=JSON.stringify([x.at,x.file]);if(seen.has(id))return false;seen.add(id);return true;
+ });
+ return {h,unreadable};
+}
+function addHistory(row){
+ // Only new download metadata is written here. Large automatic backup
+ // payloads and legacy export rows stay untouched in the original key.
+ const previous=historyRows(EXPORT_HISTORY);
+ const known=previous.filter(isExportRow),other=previous.filter(x=>!isExportRow(x));
+ localStorage.setItem(EXPORT_HISTORY,JSON.stringify([row,...known].slice(0,20).concat(other)));
+}
+function renderHistory(){
+ const el=$('gioBackupHistory008');if(!el)return;
+ const {h,unreadable}=history();
+ el.innerHTML=(h.length?h.map(x=>`<div class="gioBRow"><b>${new Date(x.at).toLocaleString('nl-NL')}</b><span>${x.records} records${x.complete===false?' · ONVOLLEDIG':x.complete===true?'':' · status onbekend'}</span><small>${esc(x.file)}</small></div>`).join(''):'Nog geen downloads geregistreerd.')+(unreadable?'<div class="gioSafeWarn">⚠️ Een oude historie is niet leesbaar. De opgeslagen gegevens zijn niet overschreven.</div>':'');
+}
 let backingUp=false;
 async function backup(master){
  if(backingUp)return;backingUp=true;
@@ -62,12 +91,12 @@ async function backup(master){
   const left=missing(d),complete=left===0&&!storageUnconfirmed;
   if(!complete&&!confirm(`Let op: ${left} bijlage(n) hebben een bestandsnaam maar geen inhoud.${storageUnconfirmed?' De volledige browseropslag is niet bevestigd.':''} Toch een ONVOLLEDIGE reservekopie downloaden? De bestaande administratie blijft ongewijzigd.`))return;
   const file=`GIO_Business_Planner_PRO_${master?'MASTER_':''}${complete?'':'ONVOLLEDIG_'}Backup_${stamp()}.json`;
-  download(d,file);const h=history();h.unshift({at:new Date().toISOString(),records:n,file,counts:c,master:!!master,complete,missingAttachments:left,storageUnconfirmed});
-  try{setHistory(h);if(master&&complete)localStorage.setItem('gioLastMasterExport',new Date().toISOString());renderHistory();}catch(e){alert('Export gestart, maar exporthistorie kon niet worden opgeslagen. Controleer het downloadbestand.');}
+  download(d,file);const entry={at:new Date().toISOString(),records:n,file,counts:c,master:!!master,complete,missingAttachments:left,storageUnconfirmed};
+  try{addHistory(entry);if(master&&complete)localStorage.setItem('gioLastMasterExport',new Date().toISOString());renderHistory();}catch(e){alert('Export gestart, maar exporthistorie kon niet worden opgeslagen. Controleer het downloadbestand.');}
   const st=$('gioBackupStatus008');if(st)st.textContent=complete?`✅ ${master?'MASTER-export':'Back-up'} gemaakt: ${n} records · ${file}`:`⚠️ Onvolledige reservekopie gemaakt: ${left} ontbrekende bijlage(n)${storageUnconfirmed?' · opslag niet bevestigd':''} · ${file}`;
  }catch(e){alert('Back-up gestopt: '+e.message)}finally{backingUp=false}
 }
 function check(){const d=getData(),c=counts(d),n=total(c),el=$('gioBackupStatus008');if(!n){el.textContent='⚠️ Geen administratie gevonden.';return}const left=missing(d);el.innerHTML=`${left?'⚠️ '+left+' bijlage(n) zonder inhoud · ':'✅ '}Gegevens gevonden: <b>${n} records</b><br>`+KEYS.map(k=>`${k}: ${c[k]}`).join(' · ')}
-function patch(){const section=[...document.querySelectorAll('section,.page')].find(x=>/Stabiliteit.*Back-up PRO/i.test(x.textContent||''));if(!section)return false;const buttons=[...section.querySelectorAll('button')],b=buttons.find(x=>/Back-up nu/i.test(x.textContent)),exp=buttons.find(x=>/Complete export/i.test(x.textContent)),chk=buttons.find(x=>/Gegevens controleren/i.test(x.textContent));if(!b||!exp||!chk)return false;b.onclick=()=>backup(false);exp.onclick=()=>backup(true);chk.onclick=check;if(!$('gioBackupStatus008')){const top=b.closest('.card')||b.parentElement,s=document.createElement('div');s.id='gioBackupStatus008';s.className='gioBStatus';s.textContent='Back-up PRO 008 actief.';top.appendChild(s)}const auto=[...section.querySelectorAll('h2')].find(h=>/Automatische back-ups/i.test(h.textContent));if(auto&&!$('gioBackupHistory008')){const d=document.createElement('div');d.id='gioBackupHistory008';auto.parentElement.appendChild(d)}if(!$('gioBackupStyle008')){const st=document.createElement('style');st.id='gioBackupStyle008';st.textContent='.gioBStatus{margin-top:12px;padding:10px;border:1px solid #22c55e;border-radius:9px}.gioBRow{display:grid;grid-template-columns:220px 120px 1fr;gap:12px;padding:9px 0;border-bottom:1px solid #333}.gioBRow small{overflow-wrap:anywhere}@media(max-width:700px){.gioBRow{grid-template-columns:1fr}}';document.head.appendChild(st)}renderHistory();return true}
+function patch(){const section=[...document.querySelectorAll('section,.page')].find(x=>/Stabiliteit.*Back-up PRO/i.test(x.textContent||''));if(!section)return false;const buttons=[...section.querySelectorAll('button')],b=buttons.find(x=>/Back-up nu/i.test(x.textContent)),exp=buttons.find(x=>/Complete export/i.test(x.textContent)),chk=buttons.find(x=>/Gegevens controleren/i.test(x.textContent));if(!b||!exp||!chk)return false;b.onclick=()=>backup(false);exp.onclick=()=>backup(true);chk.onclick=check;if(!$('gioBackupStatus008')){const top=b.closest('.card')||b.parentElement,s=document.createElement('div');s.id='gioBackupStatus008';s.className='gioBStatus';s.textContent='Back-up PRO 008 actief.';top.appendChild(s)}const auto=[...section.querySelectorAll('h2')].find(h=>/Automatische back-ups/i.test(h.textContent));if(auto&&!$('gioBackupHistory008')){const h=document.createElement('h3');h.textContent='Gedownloade back-ups';h.style.margin='20px 0 8px';auto.parentElement.appendChild(h);const d=document.createElement('div');d.id='gioBackupHistory008';auto.parentElement.appendChild(d)}if(!$('gioBackupStyle008')){const st=document.createElement('style');st.id='gioBackupStyle008';st.textContent='.gioBStatus{margin-top:12px;padding:10px;border:1px solid #22c55e;border-radius:9px}.gioBRow{display:grid;grid-template-columns:220px 120px 1fr;gap:12px;padding:9px 0;border-bottom:1px solid #333}.gioBRow small{overflow-wrap:anywhere}@media(max-width:700px){.gioBRow{grid-template-columns:1fr}}';document.head.appendChild(st)}renderHistory();return true}
 let n=0;(function boot(){if(patch())return;if(++n<80)setTimeout(boot,250)})();
 })();

@@ -333,6 +333,55 @@ async function restoreCase(origin,dir){
  }catch(e){restoreFail(step,e.message);if(diagnostics)console.error('Restore diagnostics:',JSON.stringify(diagnostics.dialogs.slice(-5)));}
  finally{if(context)await context.close().catch(()=>{})}
 }
+// A profile with the exact two old record schemas in one key recreates
+// the owner's screenshot. Real browser checks preserve its payload & download.
+async function historyCase(origin,dir){
+ let context,step='initialisatie';
+ try{
+  context=await contextFor(path.join(dir,'mixed-history'),modes[0],origin);
+  let {page,frame}=await preparePage(context,origin,'gemengde back-uphistorie');
+  await seed(frame,'FICTIEF BACK-UPHISTORIE');
+  step='oude gemengde opslag voorbereiden';
+  const original=await frame.evaluate(({bytes,name})=>{
+   const d=JSON.parse(JSON.stringify(window.data));d.materiaal.push({project:'FICTIEF PROJECT',pdfNaam:name,pdf:bytes});
+   const auto={id:'1700000000000',createdAt:'2026-12-29T19:00:00.000Z',reason:'FICTIEF OUDE AUTOMATISCHE BACK-UP',version:'MOBILE DEV 016',counts:{projecten:1,klanten:1},data:d};
+   const meta={at:'2026-12-29T19:05:00.000Z',records:3,file:'FICTIEF-oude-export.json',counts:{projecten:1},master:true,complete:true};
+   const unknown={note:'FICTIEF oude onbekende rij'};
+   const raw=JSON.stringify([auto,meta,unknown]);
+   localStorage.setItem('gioAutoBackupsV016',raw);localStorage.setItem('gioLastAutoBackup',new Date().toISOString());
+   return {auto,raw};
+  },{bytes:dataPdf,name:filePdf.name});
+  await page.reload({waitUntil:'load',timeout:20000});frame=await ready(page);
+  await openSection(frame,'dataguardpro','Stabiliteit & Back-up','gioGuardInit');
+  const autos=frame.locator('#gioGuardBackups'),exports=frame.locator('#gioBackupHistory008');
+  assert.match(await autos.innerText(),/FICTIEF OUDE AUTOMATISCHE BACK-UP/);
+  assert.match(await autos.innerText(),/niet-herkende/);
+  assert.doesNotMatch(await autos.innerText(),/Invalid Date|undefined|FICTIEF-oude-export/);
+  assert.match(await exports.innerText(),/FICTIEF-oude-export.json/);
+  assert.doesNotMatch(await exports.innerText(),/Invalid Date|undefined|FICTIEF OUDE AUTOMATISCHE/);
+  assert.equal(await frame.evaluate(()=>window.gioGuardGetBackups().length),1);
+  assert.equal(await frame.evaluate(()=>localStorage.getItem('gioAutoBackupsV016')),original.raw);
+  pass('back-uphistorie','gemengde oude historie toont twee juiste lijsten zonder gegevenswijziging');
+  step='originele automatische back-up downloaden';
+  const dlPromise=page.waitForEvent('download',{timeout:15000});
+  await autos.locator('button[title="Lokale back-up downloaden"]').click();
+  const dl=await dlPromise;assert.deepEqual(JSON.parse(fs.readFileSync(await dl.path(),'utf8')),original.auto);
+  pass('back-uphistorie','oude lokale back-up met originele PDF-byte-inhoud daadwerkelijk gedownload');
+  step='nieuwe export en herladen';
+  await exportJson(frame,page);
+  assert.equal(await frame.evaluate(()=>localStorage.getItem('gioAutoBackupsV016')),original.raw,'new export changed historical snapshots');
+  const newHist=await frame.evaluate(()=>JSON.parse(localStorage.getItem('gioBackupExportHistoryV008')));
+  assert.equal(newHist.length,1);assert.equal(newHist[0].complete,true);
+  await page.reload({waitUntil:'load',timeout:20000});frame=await ready(page);
+  await openSection(frame,'dataguardpro','Stabiliteit & Back-up','gioGuardInit');
+  assert.equal(await frame.locator('#gioBackupHistory008 .gioBRow').count(),2);
+  assert.equal(await frame.locator('#gioGuardBackups .gioGuardRow').count(),1);
+  assert.doesNotMatch(await frame.locator('#gioBackupHistory008').innerText(),/Invalid Date|undefined/);
+  assert.equal(await frame.evaluate(()=>localStorage.getItem('gioAutoBackupsV016')),original.raw);
+  pass('back-uphistorie','nieuwe export in eigen sleutel, oude inhoud en beide lijsten blijven correct na herladen');
+ }catch(e){failures.push('back-uphistorie | '+step+' | '+e.message);console.error('FAIL back-uphistorie',step,e.message)}
+ finally{if(context)await context.close().catch(()=>{})}
+}
 async function main(){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gio-real-browser-'));
  try{
@@ -342,6 +391,7 @@ async function main(){
   for(const mode of modes)await runMode(mode,origin,dir);
   await missingNameCase(origin,dir);
   await restoreCase(origin,dir);
+  await historyCase(origin,dir);
   const writes=apiAttempts.filter(x=>x.method!=='GET'&&x.method!=='HEAD');
   if(writes.length) {failures.push('veiligheid | onbedoelde API-schrijfaanroep '+JSON.stringify(writes));console.error('FAIL: app attempted a write to stub API');}
   else pass('veiligheid','geen API-schrijfaanroepen, alle cloudroutes lokaal geweigerd');

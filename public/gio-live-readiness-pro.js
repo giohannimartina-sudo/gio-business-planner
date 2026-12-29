@@ -2,7 +2,7 @@
 (function(){
 'use strict';
 const $=id=>document.getElementById(id);
-const BACKUPS='gioAutoBackupsV016', META='gioCloudSyncMetaV027', QUEUE='gioCloudPendingV027';
+const META='gioCloudSyncMetaV027', QUEUE='gioCloudPendingV027';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 function ensure(){
@@ -16,7 +16,7 @@ function counts(){
 }
 function latestBackup(){
   try{
-    const a=JSON.parse(localStorage.getItem(BACKUPS)||'[]');
+    const a=window.gioGuardGetBackups?.()||[];
     return a.sort((x,y)=>new Date(y.createdAt)-new Date(x.createdAt))[0]||null
   }catch(e){return null}
 }
