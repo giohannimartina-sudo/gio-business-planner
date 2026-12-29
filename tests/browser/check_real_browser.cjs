@@ -1,0 +1,255 @@
+'use strict';
+// Real browser integration test. No production URL, cloud credentials, or real records.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const http=require('node:http');
+const zlib=require('node:zlib');
+const {chromium}=require('playwright');
+
+const root=path.resolve(__dirname,'../..');
+const publicRoot=path.join(root,'public');
+const source=fs.readFileSync(path.join(root,'app/page.jsx'),'utf8');
+const start=source.indexOf('const enhancePlanner = useCallback(');
+assert.ok(start>=0,'Planner iframe loader not found');
+const loaderStart=start+'const enhancePlanner = useCallback('.length;
+const loaderEnd=source.indexOf('}, []);',loaderStart);
+assert.ok(loaderEnd>loaderStart,'Planner iframe loader end not found');
+const loader=source.slice(loaderStart,loaderEnd+1);
+new Function('return ('+loader+')'); // parse unchanged application loader
+const shell='<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GIO CI</title><body style="margin:0"><script src="/__test-shell.js"></script><iframe title="GIO Business Planner PRO" src="/planner.html" onload="enhancePlanner(event)" style="width:100%;height:100vh;border:0;display:block"></iframe></body></html>';
+const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.ico':'image/x-icon','.woff2':'font/woff2'};
+const apiAttempts=[];
+const server=http.createServer((req,res)=>{
+ let pathname;
+ try{pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname)}catch{res.writeHead(400).end();return}
+ // An explicit guard at the server: no cloud APIs are ever executed.
+ if(pathname.startsWith('/api/')){
+  apiAttempts.push({method:req.method,path:pathname});
+  res.writeHead(401,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify({error:'CI: cloud is uitgeschakeld',readOnly:true}));return;
+ }
+ if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405).end();return}
+ // The actual iframe loader is extracted unchanged from app/page.jsx.
+ // Only the Next.js wrapper and cloud API endpoints are replaced by this loopback harness.
+ const headers={'Cache-Control':'no-store','Content-Security-Policy':"connect-src 'self'"};
+ if(pathname==='/'){res.writeHead(200,{...headers,'Content-Type':'text/html; charset=utf-8'}).end(shell);return}
+ if(pathname==='/__test-shell.js'){res.writeHead(200,{...headers,'Content-Type':'text/javascript; charset=utf-8'}).end('const enhancePlanner = '+loader+';');return}
+ const file=path.resolve(publicRoot,'.'+pathname);
+ if(!file.startsWith(publicRoot+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404).end();return}
+ res.writeHead(200,{...headers,'Content-Type':mime[path.extname(file)]||'application/octet-stream'});fs.createReadStream(file).pipe(res);
+});
+
+// Independently generated, valid non-sensitive binary fixtures (>50,000 data-URI characters).
+function samplePdf(){
+ const stream='BT /F1 14 Tf 50 760 Td (FICTIEVE TESTBON - NIET BOEKEN) Tj ET\n'+('% fixture '+ 'x'.repeat(100)+'\n').repeat(1000);
+ const parts=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>','<< /Length '+Buffer.byteLength(stream)+' >>\nstream\n'+stream+'endstream'];
+ let s='%PDF-1.4\n',offsets=[0];
+ for(const [i,p] of parts.entries()){offsets.push(Buffer.byteLength(s));s+=(i+1)+' 0 obj\n'+p+'\nendobj\n'}
+ const xref=Buffer.byteLength(s);
+ s+='xref\n0 '+offsets.length+'\n0000000000 65535 f \n'+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+offsets.length+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n';
+ return Buffer.from(s);
+}
+function crc32(buf){let c=0xffffffff;for(const byte of buf){c^=byte;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0)}return(c^0xffffffff)>>>0}
+function chunk(type,bytes){const name=Buffer.from(type),len=Buffer.alloc(4),crc=Buffer.alloc(4);len.writeUInt32BE(bytes.length);crc.writeUInt32BE(crc32(Buffer.concat([name,bytes])));return Buffer.concat([len,name,bytes,crc])}
+function samplePng(){
+ const w=256,h=192,ih=Buffer.alloc(13);ih.writeUInt32BE(w,0);ih.writeUInt32BE(h,4);ih[8]=8;ih[9]=2;const raw=Buffer.alloc(h*(1+w*3));
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){let i=y*(1+w*3)+1+x*3;raw[i]=(x*17+y*13)&255;raw[i+1]=(x+y*5)&255;raw[i+2]=(x^y)&255}
+ return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',ih),chunk('IDAT',zlib.deflateSync(raw,{level:0})),chunk('IEND',Buffer.alloc(0))]);
+}
+const pdf=samplePdf(),png=samplePng();
+const filePdf={name:'FICTIEF-testbon.pdf',mimeType:'application/pdf',buffer:pdf};
+const filePng={name:'FICTIEF-testfoto.png',mimeType:'image/png',buffer:png};
+const dataPdf='data:application/pdf;base64,'+pdf.toString('base64');
+const dataPng='data:image/png;base64,'+png.toString('base64');
+assert.ok(dataPdf.length>50000&&dataPng.length>50000,'fixtures must exercise compaction');
+
+const modes=[{name:'desktop',viewport:{width:1440,height:900}},{name:'mobiel',viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2}];
+const failures=[];
+const passed=[];
+function pass(mode,step){const msg=mode+' | '+step;passed.push(msg);console.log('PASS',msg)}
+async function contextFor(profile,mode,origin){
+ const context=await chromium.launchPersistentContext(profile,{headless:true,acceptDownloads:true,viewport:mode.viewport,isMobile:!!mode.isMobile,hasTouch:!!mode.hasTouch,deviceScaleFactor:mode.deviceScaleFactor||1,
+  args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost']});
+ // All requests beyond the isolated loopback origin are blocked. No cloud login or live server.
+ await context.route('**/*',route=>{
+  const u=route.request().url();
+  return u.startsWith(origin+'/')||u.startsWith('data:')||u.startsWith('blob:')?route.continue():route.abort();
+ });
+ return context;
+}
+function attachDiagnostics(page,mode){
+ const errors=[];const dialogs=[];let acceptIncomplete=false;
+ page.on('pageerror',error=>errors.push(String(error.message).slice(0,250)));
+ page.on('dialog',async dialog=>{
+  dialogs.push({type:dialog.type(),message:dialog.message().slice(0,250)});
+  try{if(acceptIncomplete&&dialog.type()==='confirm'&&/ONVOLLEDIG/i.test(dialog.message()))await dialog.accept();else await dialog.dismiss()}catch{}
+ });
+ return {errors,dialogs,allowIncomplete:()=>{acceptIncomplete=true},disallowIncomplete:()=>{acceptIncomplete=false},mode};
+}
+async function ready(page){
+ await page.locator('iframe').waitFor({state:'attached',timeout:15000});
+ const locator=page.frameLocator('iframe');
+ await locator.locator('#gioBackupStatus008').waitFor({state:'attached',timeout:30000});
+ const frame=page.frames().find(f=>f.url().endsWith('/planner.html'));
+ assert.ok(frame,'planner frame not loaded');
+ const status=await frame.evaluate(async()=>({ok:await window.gioLocalStorageWait(),warning:document.getElementById('gioLocalStorageWarning')?.textContent||''}));
+ assert.ok(status.ok,'Browseropslag niet gereed: '+status.warning);
+ return frame;
+}
+async function openSection(frame,id,heading,init){
+ // Use the application's own navigation functions for both viewport sizes.
+ await frame.evaluate(({id,heading,init})=>{
+  if(typeof window.gioApprovedGo==='function')window.gioApprovedGo(id);
+  else {
+   const buttons=[...document.querySelectorAll('aside nav button')];
+   const button=buttons.find(b=>b.textContent.includes(heading))||buttons[0];
+   window.show(id,button);
+  }
+  if(init)window[init]?.();
+ },{id,heading,init});
+ await frame.locator('#'+id).waitFor({state:'visible',timeout:8000});
+}
+async function storageReady(frame){
+ const s=await frame.evaluate(async()=>({ok:await window.gioLocalStorageWait(),message:document.getElementById('gioLocalStorageWarning')?.textContent||''}));
+ assert.ok(s.ok,'Volledige opslag niet bevestigd: '+s.message);
+}
+async function seed(frame,mode){
+ // This fixture invokes the real local save API, not an IndexedDB mock.
+ assert.equal(await frame.evaluate(mode=>{
+  const d=window.data;
+  d.klanten.push({klantNr:'FICTIEF-CI',naam:'FICTIEF KLANT'});
+  d.projecten.push({projectNr:'FICTIEF-CI',naam:'FICTIEF PROJECT',klant:'FICTIEF KLANT',status:'In uitvoering',archived:false});
+  d.uren.push({datum:'2026-12-29',klant:'FICTIEF KLANT',project:'FICTIEF PROJECT',start:'09:00',einde:'10:00',uren:1,tarief:35,bedrag:35,notitie:mode});
+  return window.save()!==false
+ },mode),true);
+ await storageReady(frame);
+}
+async function addMaterial(frame,file,description){
+ await openSection(frame,'materialenpro2','Materialen & Deelbetaling PRO','gioMaterialsInit');
+ await frame.locator('#materialenpro2 button[onclick="gioMatNew()"]').click();
+ await frame.locator('#gioMatSupplier').fill('FICTIEF LEVERANCIER');
+ await frame.locator('#gioMatDescription').fill(description);
+ await frame.locator('#gioMatAmount').fill('12.34');
+ if(file){
+  await frame.locator('#gioMatReceipt').setInputFiles(file);
+  await frame.waitForFunction(()=>document.querySelector('#gioMatReceiptPreview')?.textContent.includes('FICTIEF-testbon.pdf')||!!document.querySelector('#gioMatReceiptPreview img')?.src.startsWith('data:image/'),null,{timeout:10000});
+ }
+ await frame.locator('#gioMatForm button[onclick="gioMatSave()"]').click();
+ await storageReady(frame);
+}
+async function addPhoto(frame){
+ await openSection(frame,'uitgavenpro2','Uitgaven & Investeringen PRO','gioExpensesInit');
+ await frame.locator('#uitgavenpro2 button[onclick="gioExpenseNew()"]').click();
+ await frame.locator('#gioExpenseSupplier').fill('FICTIEF LEVERANCIER FOTO');
+ await frame.locator('#gioExpenseDescription').fill('FICTIEVE FOTO');
+ await frame.locator('#gioExpenseAmount').fill('5.67');
+ await frame.locator('#gioExpenseReceipt').setInputFiles(filePng);
+ await frame.waitForFunction(()=>document.querySelector('#gioExpenseReceiptPreview img')?.src.startsWith('data:image/png'),null,{timeout:10000});
+ await frame.locator('#gioExpenseForm button[onclick="gioExpenseSave()"]').click();
+ await storageReady(frame);
+}
+async function addLegacyPdf(frame){
+ // Old records use pdf/pdfNaam, while the actual current PRO forms use
+ // bon/bonNaam. Seed one old-shape record through the real save API.
+ assert.equal(await frame.evaluate(({bytes,name})=>{
+  window.data.materiaal.push({datum:'2026-12-29',project:'FICTIEF PROJECT',lev:'FICTIEF LEGACY',oms:'FICTIEF PDF OUD',bedrag:2.34,pdf:bytes,pdfNaam:name,foto:'',bon:'FICTIEF-NR'});
+  return window.save()!==false
+ },{bytes:dataPdf,name:filePdf.name}),true);
+ await storageReady(frame);
+}
+function verifyRecords(d,label){
+ const mat=d.materiaal.find(x=>(x.omschrijving||x.oms)==='FICTIEVE PDF');
+ const photo=d.uitgaven.find(x=>x.omschrijving==='FICTIEVE FOTO');
+ const legacy=d.materiaal.find(x=>x.oms==='FICTIEF PDF OUD');
+ assert.ok(mat?.bon===dataPdf&&mat.bonNaam===filePdf.name,label+' PRO PDF bytes/name missing');
+ assert.ok(photo?.bon===dataPng&&photo.bonNaam===filePng.name,label+' PRO photo bytes/name missing');
+ assert.ok(legacy?.pdf===dataPdf&&legacy.pdfNaam===filePdf.name,label+' legacy PDF bytes/name missing');
+ assert.ok(d.projecten.some(x=>x.naam==='FICTIEF PROJECT')&&d.uren.some(x=>x.klant==='FICTIEF KLANT'&&x.uren===1),label+' other administration missing');
+}
+async function verifySaved(frame,label){
+ const info=await frame.evaluate(async()=>({active:window.data,full:await window.gioLoadIndexedDB(),compact:JSON.parse(localStorage.getItem('gioTestBetaald'))}));
+ verifyRecords(info.active,label+' active');
+ verifyRecords(info.full,label+' IndexedDB');
+ assert.equal(info.compact.materiaal.find(x=>(x.omschrijving||x.oms)==='FICTIEVE PDF')?.bon,'',label+' compact PDF must not contain large bytes');
+ assert.equal(info.compact.uitgaven.find(x=>x.omschrijving==='FICTIEVE FOTO')?.bon,'',label+' compact photo must not contain large bytes');
+}
+async function exportJson(frame,page){
+ await openSection(frame,'dataguardpro','Stabiliteit & Back-up','gioGuardInit');
+ const downloadPromise=page.waitForEvent('download',{timeout:15000});
+ await frame.locator('#dataguardpro').getByRole('button',{name:/Complete export/}).click();
+ const dl=await downloadPromise;
+ const p=await dl.path();
+ assert.ok(p,'No browser download file');
+ return {name:dl.suggestedFilename(),data:JSON.parse(fs.readFileSync(p,'utf8'))};
+}
+async function preparePage(context,origin,mode){
+ const page=context.pages()[0]||await context.newPage();
+ const diagnostics=attachDiagnostics(page,mode);
+ await page.goto(origin+'/',{waitUntil:'load',timeout:20000});
+ let frame=await ready(page);
+ if(await frame.locator('#loginScreen').isVisible()){
+  // The planner's local demo PIN is part of the HTML. Never sign into cloud.
+  await frame.locator('#loginPin').fill('1234');
+  await frame.locator('#loginScreen button').click();
+  await frame.locator('#loginScreen').waitFor({state:'hidden',timeout:5000});
+  await storageReady(frame);
+ }
+ return {page,frame,diagnostics};
+}
+async function runMode(mode,origin,dir){
+ const profile=path.join(dir,mode.name);let context,page,frame,diagnostics,step='initialisatie';
+ try{
+  context=await contextFor(profile,mode,origin);
+  ({page,frame,diagnostics}=await preparePage(context,origin,mode.name));
+  const size=await frame.evaluate(()=>({w:innerWidth,mobile:matchMedia('(max-width:800px)').matches}));
+  assert.equal(size.mobile,!!mode.isMobile);
+  if(mode.isMobile){await frame.locator('#gioBottomDock').waitFor({state:'visible',timeout:8000});await frame.locator('#gioBottomDock [data-mobile-page="__more"]').click();await frame.locator('#gioOverlayBody').waitFor({state:'visible',timeout:8000});await frame.evaluate(()=>window.gioApprovedGo('dashboard'));}
+  else await frame.locator('aside nav').waitFor({state:'visible',timeout:8000});
+  pass(mode.name,'weergave en navigatiescherm');
+  step='fictief project en uren';await seed(frame,mode.name);pass(mode.name,step);
+  step='grote PDF/foto via formulier';await addMaterial(frame,filePdf,'FICTIEVE PDF');await addPhoto(frame);await addLegacyPdf(frame);await verifySaved(frame,'eerste opslag');pass(mode.name,step);
+  step='export met echte download';const exported=await exportJson(frame,page);verifyRecords(exported.data,'download');assert.ok(!exported.name.includes('ONVOLLEDIG'),'complete fixture export marked incomplete');pass(mode.name,step);
+  step='online herladen/serviceworker cache';await frame.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));await page.reload({waitUntil:'load',timeout:20000});frame=await ready(page);await verifySaved(frame,'online herladen');pass(mode.name,step);
+  // Wait for the app's own service worker, not a test network substitute.
+  await frame.waitForFunction(async()=>!!navigator.serviceWorker.controller&&!!(await caches.match(new URL('/planner.html',location.origin)))&&!!(await caches.match(new URL('/',location.origin))),null,{timeout:15000});
+  step='browserproces sluiten en openen';await context.close();context=await contextFor(profile,mode,origin);({page,frame,diagnostics}=await preparePage(context,origin,mode.name));await verifySaved(frame,'browserherstart');pass(mode.name,step);
+  step='offline herladen';await context.setOffline(true);await page.reload({waitUntil:'load',timeout:20000});frame=await ready(page);assert.equal(await frame.evaluate(()=>navigator.onLine),false,'browser not offline');await verifySaved(frame,'offline herladen');pass(mode.name,step);
+  step='offline nieuwe boeking bewaren';await addMaterial(frame,null,'FICTIEF OFFLINE EXTRA');await page.reload({waitUntil:'load',timeout:20000});frame=await ready(page);await verifySaved(frame,'offline extra');assert.ok(await frame.evaluate(()=>window.data.materiaal.some(x=>x.oms==='FICTIEF OFFLINE EXTRA')),'new offline booking lost');pass(mode.name,step);
+  step='offline export';const offline=await exportJson(frame,page);verifyRecords(offline.data,'offline download');assert.ok(offline.data.materiaal.some(x=>x.oms==='FICTIEF OFFLINE EXTRA'));assert.ok(!offline.name.includes('ONVOLLEDIG'));pass(mode.name,step);
+ }catch(e){failures.push(mode.name+' | '+step+' | '+e.message);console.error('FAIL',mode.name,step,e.message);if(diagnostics)console.error('Page errors:',diagnostics.errors.slice(-5),'Dialogs:',diagnostics.dialogs.slice(-5));}
+ finally{if(context)await context.close().catch(()=>{})}
+}
+async function missingNameCase(origin,dir){
+ // An independent negative case: a named attachment with zero bytes must never be
+ // labelled a complete MASTER export (including the newer PRO bonNaam field).
+ let context;
+ try{
+  context=await contextFor(path.join(dir,'missing'),modes[0],origin);
+  const {page,frame,diagnostics}=await preparePage(context,origin,'ontbrekende bon');
+  await frame.evaluate(()=>{window.data.materiaal.push({id:'FICTIEF-MISSING',datum:'2026-12-29',omschrijving:'FICTIEF ONTBREKEND',bedrag:1,bonNaam:'FICTIEF-MISSING.pdf',bon:'',historie:[],doorberekenen:true,kostenType:'Projectmateriaal'});window.save()});
+  await storageReady(frame);diagnostics.allowIncomplete();
+  const exported=await exportJson(frame,page);
+  assert.ok(exported.name.includes('ONVOLLEDIG'),'Een PRO bon met bestandsnaam maar zonder inhoud wordt gemarkeerd als complete MASTER-export');
+  assert.equal(await frame.evaluate(()=>localStorage.getItem('gioLastMasterExport')),null,'Onvolledige export mag geen succesvolle MASTER markeren');
+  pass('negatief','ontbrekende PRO-bijlage niet als compleet markeren');
+ }catch(e){failures.push('negatief | ontbrekende PRO-bijlage | '+e.message);console.error('FAIL negatief',e.message)}
+ finally{if(context)await context.close().catch(()=>{})}
+}
+async function main(){
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gio-real-browser-'));
+ try{
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
+  const origin='http://127.0.0.1:'+server.address().port;
+  console.log('Isolated loopback fixture; no real account, no network cloud. PDF bytes:',pdf.length,'PNG bytes:',png.length);
+  for(const mode of modes)await runMode(mode,origin,dir);
+  await missingNameCase(origin,dir);
+  const writes=apiAttempts.filter(x=>x.method!=='GET'&&x.method!=='HEAD');
+  if(writes.length) {failures.push('veiligheid | onbedoelde API-schrijfaanroep '+JSON.stringify(writes));console.error('FAIL: app attempted a write to stub API');}
+  else pass('veiligheid','geen API-schrijfaanroepen, alle cloudroutes lokaal geweigerd');
+  console.log(JSON.stringify({passed,failures,apiAttempts},null,2));
+  if(failures.length)process.exitCode=1;
+ }finally{server.close();fs.rmSync(dir,{recursive:true,force:true})}
+}
+if(process.env.GIO_BROWSER_FIXTURE_ONLY==='1'){console.log('PASS local fixture and iframe loader syntax; real Chromium test not executed',{pdfBytes:pdf.length,pngBytes:png.length})}
+else main().catch(e=>{console.error(e);process.exitCode=1});

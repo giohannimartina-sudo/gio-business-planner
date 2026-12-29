@@ -1,0 +1,42 @@
+name: GIO isolated browser test
+on:
+  push:
+    branches:
+      - test/gio-factuur-sjabloon-2026-12-21
+    paths:
+      - 'public/**'
+      - 'app/**'
+      - 'tests/**'
+      - '.github/workflows/gio-browser-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gio-isolated-browser-test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    if: github.ref == 'refs/heads/test/gio-factuur-sjabloon-2026-12-21'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Existing regression checks
+        shell: bash
+        run: |
+          set -e
+          for file in tests/*.cjs; do node "$file"; done
+      - name: Install isolated Playwright test dependency
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/gio-browser-deps" --no-save --no-package-lock playwright@1.51.1
+          "$RUNNER_TEMP/gio-browser-deps/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Real browser test of actual planner and loader
+        shell: bash
+        run: |
+          NODE_PATH="$RUNNER_TEMP/gio-browser-deps/node_modules" node tests/browser/check_real_browser.cjs
