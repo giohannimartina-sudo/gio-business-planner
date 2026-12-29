@@ -7,7 +7,12 @@
  function isDone(p){return ['Werk done','Factureren','Factuur verzonden','Betaald','Gereed','Afgerond'].includes(p.status)}
  function projectColor(p,i=0){return p.kleur||COLORS[i%COLORS.length]}
  function ensureProjectMeta(){
-  (data.projecten||[]).forEach((p,i)=>{if(!p.kleur)p.kleur=projectColor(p,i);if(!p.eind)p.eind=p.start||''});
+  let changed=false;
+  (data.projecten||[]).forEach((p,i)=>{
+   if(!p.kleur){p.kleur=projectColor(p,i);changed=true}
+   const eind=p.eind||p.start||'';if(p.eind!==eind){p.eind=eind;changed=true}
+  });
+  return changed;
  }
  function eachDate(start,end){let out=[],d=parseDate(start),e=parseDate(end||start);if(!d||!e)return out;if(e<d)e=new Date(d);while(d<=e){out.push(iso(d));d.setDate(d.getDate()+1)}return out}
  function syncRange(p){
@@ -58,13 +63,13 @@
  }
  function actualDates(p){return [...new Set((data.uren||[]).filter(x=>x.project===p.naam&&x.datum).map(x=>x.datum))].sort()}
  window.renderAnalysis=function(){
-  const box=document.getElementById('analyseTable');if(!box)return;ensureProjectMeta();
+  const box=document.getElementById('analyseTable');if(!box)return;
   const years=[...new Set((data.projecten||[]).map(p=>(p.start||'').slice(0,4)).filter(Boolean))].sort();let y=document.getElementById('analyseJaar');if(y&&y.options.length===1){years.forEach(v=>y.add(new Option(v,v)))}
   let projects=(data.projecten||[]).filter(p=>(!y||y.value==='all'||(p.start||'').startsWith(y.value))&&(!analyseStatus||analyseStatus.value==='all'||p.status===analyseStatus.value));
   let totalPlan=0,totalActual=0,totalOver=0,totalOpen=0;
   box.innerHTML=projects.map((p,i)=>{
    let planned=daysInclusive(p.start,p.eind||p.start),dates=actualDates(p),actual=dates.length||0;
-   if(!isDone(p)&&p.eind&&today()>p.eind)actual=Math.max(actual,daysInclusive(p.start,today()));
+   const eind=p.eind||p.start;if(!isDone(p)&&eind&&today()>eind)actual=Math.max(actual,daysInclusive(p.start,today()));
    let diff=actual-planned,t=typeof financeTotals==='function'?financeTotals(p.naam):projectTotals(p.naam),cost=(t.materiaal||0)+(t.uitgaven||0),open=t.open??Math.max(0,(t.totaalProject||t.totaal||0)-(t.betaald||0));
    totalPlan+=planned;totalActual+=actual;totalOver+=Math.max(0,diff);totalOpen+=open;
    return `<tr><td><span class="rcColorDot" style="background:${projectColor(p,i)}"></span></td><td>${gioEsc(p.naam)}</td><td>${gioEsc(p.klant||'-')}</td><td>${planned} dagen</td><td>${actual} dagen</td><td><span class="${diff>0?'rcOver':diff<0?'rcUnder':'rcOnTime'}">${diff>0?'+'+diff:diff} dagen</span></td><td>${Number(t.urenSom||0).toFixed(2)}</td><td>${euro(t.totaalProject||t.totaal||0)}</td><td>${euro(cost)}</td><td>${euro(open)}</td></tr>`
@@ -72,12 +77,12 @@
   analyseKpis.innerHTML=`<div class="gioFinanceTile"><small>Projecten</small><br><b>${projects.length}</b></div><div class="gioFinanceTile"><small>Geplande dagen</small><br><b>${totalPlan}</b></div><div class="gioFinanceTile"><small>Werkelijke dagen</small><br><b>${totalActual}</b></div><div class="gioFinanceTile"><small>Uitloopdagen</small><br><b class="${totalOver?'rcOver':''}">${totalOver}</b></div><div class="gioFinanceTile"><small>Openstaand</small><br><b>${euro(totalOpen)}</b></div>`;
  };
  function renderRangeAgenda(){
-  const box=document.getElementById('gioDashboardAgenda');if(!box)return;ensureProjectMeta();let now=new Date(),start=new Date(now);start.setDate(now.getDate()-((now.getDay()+6)%7));let h='<div class="gioAgendaGrid">';
+  const box=document.getElementById('gioDashboardAgenda');if(!box)return;let now=new Date(),start=new Date(now);start.setDate(now.getDate()-((now.getDay()+6)%7));let h='<div class="gioAgendaGrid">';
   for(let i=0;i<7;i++){let d=new Date(start);d.setDate(start.getDate()+i);let ds=iso(d),items=[];
-   (data.projecten||[]).forEach((p,idx)=>{if(p.start&&ds>=p.start&&ds<=(p.eind||p.start))items.push({p,over:false,idx});else if(!isDone(p)&&p.eind&&ds>p.eind&&ds<=today())items.push({p,over:true,idx})});
+   (data.projecten||[]).forEach((p,idx)=>{if(p.start&&ds>=p.start&&ds<=(p.eind||p.start))items.push({p,over:false,idx});else if(!isDone(p)&&(p.eind||p.start)&&ds>(p.eind||p.start)&&ds<=today())items.push({p,over:true,idx})});
    (data.planning||[]).filter(x=>x.datum===ds&&!x.autoRange).forEach(x=>items.push({manual:x}));
    h+=`<div class="gioAgendaDay"><b>${d.toLocaleDateString('nl-NL',{weekday:'short',day:'2-digit',month:'2-digit'})}</b>`;
-   h+=items.length?items.map(it=>it.manual?`<div class="gioEvent"><b>${gioEsc(it.manual.tijd||'--:--')} ${gioEsc(it.manual.project||'-')}</b><br><small>${gioEsc(it.manual.klant||'')}</small></div>`:`<div class="gioEvent rcProjectEvent ${it.over?'rcOverrun':''}" style="--pc:${projectColor(it.p,it.idx)}"><b>${gioEsc(it.p.naam)}</b><br><small>${gioEsc(it.p.klant||'')}${it.over?' • '+daysInclusive(it.p.eind,ds)+' dag(en) uitloop':''}</small></div>`).join(''):'<small>Geen planning</small>';
+   h+=items.length?items.map(it=>it.manual?`<div class="gioEvent"><b>${gioEsc(it.manual.tijd||'--:--')} ${gioEsc(it.manual.project||'-')}</b><br><small>${gioEsc(it.manual.klant||'')}</small></div>`:`<div class="gioEvent rcProjectEvent ${it.over?'rcOverrun':''}" style="--pc:${projectColor(it.p,it.idx)}"><b>${gioEsc(it.p.naam)}</b><br><small>${gioEsc(it.p.klant||'')}${it.over?' • '+daysInclusive(it.p.eind||it.p.start,ds)+' dag(en) uitloop':''}</small></div>`).join(''):'<small>Geen planning</small>';
    h+='</div>'
   } box.innerHTML=h+'</div>';
  }
@@ -90,6 +95,28 @@
   const rows=document.querySelectorAll('#projectList tr');rows.forEach((tr,i)=>{let p=data.projecten[i];if(!p)return;tr.style.setProperty('--pc',projectColor(p,i));tr.classList.add('rcProjectRow');let last=tr.lastElementChild;if(last&&!last.querySelector('[data-rc-edit]')){let b=document.createElement('button');b.innerHTML='✏️';b.title='Project wijzigen';b.dataset.rcEdit='1';b.className='rcIconBtn rc-wijzigen';b.onclick=()=>editProject(i);last.prepend(b)}})
  }
  function runDecorate(){decorateActions();enhanceProjectRows();renderRangeAgenda();if(document.getElementById('analyse')?.classList.contains('active'))renderAnalysis()}
- function init(){injectProjectFields();ensureProjectMeta();wrapProjectFunctions();addAnalysisPage();(data.projecten||[]).forEach(p=>{if(p.start&&!data.planning.some(x=>x.autoRange&&x.project===p.naam))syncRange(p)});save();setTimeout(runDecorate,100);const mo=new MutationObserver(()=>{clearTimeout(window.__rcT);window.__rcT=setTimeout(runDecorate,120)});mo.observe(document.body,{subtree:true,childList:true})}
+ async function init(){
+  // DOMContentLoaded also starts the asynchronous full IndexedDB restore.
+  // Never change project/planning data or persist the compact cache before it
+  // has been verified, including on an offline restart.
+  if(typeof window.gioLocalStorageWait==='function'){
+   let ready=false;
+   try{ready=await window.gioLocalStorageWait()}catch(e){console.warn('GIO planning: lokale opslag kon niet worden gecontroleerd.');return}
+   if(!ready){console.warn('GIO planning: lokale opslag is nog niet veilig bevestigd.');return}
+  }
+  injectProjectFields();wrapProjectFunctions();addAnalysisPage();
+  // An accepted legacy attachment recovery stays read-only for automatic
+  // migration. Only a verified later user save can authorize persistence/sync.
+  if(typeof window.gioLocalStorageCanSync!=='function'||window.gioLocalStorageCanSync()){
+   let changed=ensureProjectMeta();
+   (data.projecten||[]).forEach(p=>{
+    if(p.start&&!data.planning.some(x=>x.autoRange&&x.project===p.naam)){syncRange(p);changed=true}
+   });
+   if(changed)save();
+  }
+  setTimeout(runDecorate,100);
+  const mo=new MutationObserver(()=>{clearTimeout(window.__rcT);window.__rcT=setTimeout(runDecorate,120)});
+  mo.observe(document.body,{subtree:true,childList:true});
+ }
  document.readyState==='loading'?document.addEventListener('DOMContentLoaded',init):init();
 })();
