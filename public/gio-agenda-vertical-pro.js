@@ -64,6 +64,17 @@ function renderAgenda(){
 }
 
 window.renderGioDashboardAgenda=renderAgenda;
+// Navigation must render the latest current planning, not the snapshot at page load.
+// Keep the selected week/month and cursor; never save or mutate records on navigation.
+const previousShow=window.show;
+if(typeof previousShow==='function'&&!previousShow.__gioAgendaRefresh){
+ window.show=function(id,...args){
+   const result=previousShow.apply(this,[id,...args]);
+   if(id==='dashboard')renderAgenda();
+   return result;
+ };
+ window.show.__gioAgendaRefresh=true;
+}
 const sel=$('gioAgendaMode');
 if(sel)sel.onchange=()=>{cursor=new Date();cursor.setHours(12,0,0,0);renderAgenda()};
 renderAgenda();

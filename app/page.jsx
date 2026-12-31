@@ -203,7 +203,7 @@ export default function Home() {
 
       const agenda = doc.createElement('script');
       agenda.id = 'gio-agenda-vertical-pro-js';
-      agenda.src = '/gio-agenda-vertical-pro.js?v=002';
+      agenda.src = '/gio-agenda-vertical-pro.js?v=003';
       doc.body.appendChild(agenda);
     }, 5000);
 

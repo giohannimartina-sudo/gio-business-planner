@@ -18,8 +18,8 @@ data.planning=[
  {id:'L',datum:'2026-12-31',tijd:'11:00',klant:'FICTIEF KLANT',project:'FICTIEF LEGACY',status:'Gereed'},
  {id:'V',datum:'2026-12-27',tijd:'10:00',project:'FICTIEF VORIGE',status:'Gepland'}
 ];
-const original=JSON.stringify(data);let saves=0;
-const c={data,Date:Clock,Intl,Math,Number,String,Object,Array,JSON,Map,Set,document:{readyState:'complete',getElementById:field,querySelectorAll:()=>[],querySelector:()=>null},setTimeout(){},setInterval(){},localStorage:{setItem(){/* UI build label only */}},save(){saves++}};
+const original=JSON.stringify(data);let saves=0;const navCalls=[];
+const c={data,Date:Clock,Intl,Math,Number,String,Object,Array,JSON,Map,Set,document:{readyState:'complete',getElementById:field,querySelectorAll:()=>[],querySelector:()=>null},setTimeout(){},setInterval(){},localStorage:{setItem(){/* UI build label only */}},save(){saves++},show(id,btn){navCalls.push([id,btn]);return 'navigation-result'}};
 c.window=c;vm.createContext(c);
 vm.runInContext(src('gio-invoices-pro.js'),c);
 vm.runInContext(src('gio-dashboard-pro.js'),c);
@@ -51,6 +51,15 @@ assert.equal((cal.innerHTML.match(/FICTIEF MEERDAAGS/g)||[]).length,2);
 assert.match(cal.innerHTML,/data-date="2026-12-31"/);
 buttons[2].onclick();assert.match(cal.innerHTML,/data-date="2027-01-01"/);assert.equal((cal.innerHTML.match(/FICTIEF MEERDAAGS/g)||[]).length,2);
 buttons[2].onclick();assert.equal((cal.innerHTML.match(/class="gvDate"/g)||[]).length,28);
+// Simulate data already loaded (e.g. a navigation after local input or a restored snapshot).
+field('gioAgendaMode').value='week';field('gioAgendaMode').onchange();
+const injected={id:'NAV-REFRESH',datum:'2026-12-31',project:'FICTIEF NIEUW NA WEERGAVE',status:'Gepland'};
+data.planning.push(injected);
+assert.doesNotMatch(cal.innerHTML,/FICTIEF NIEUW NA WEERGAVE/);
+assert.equal(c.show('dashboard','fake-button'),'navigation-result');
+assert.deepEqual(navCalls,[['dashboard','fake-button']]);
+assert.match(cal.innerHTML,/FICTIEF NIEUW NA WEERGAVE/,'opening the dashboard refreshes its agenda from current data');
+data.planning.pop(); // only revert the fictitious test insertion, not something done by the app
 const css=src('gio-agenda-vertical-pro.css').split('@media(max-width:800px)')[1];assert.ok(css,'mobile styles must exist');
 assert.match(css,/\.gvWeekList\s*\{[^}]*min-width:\s*0/i,'mobile week calendar fits width');
 assert.match(css,/\.gvTable\s*\{[^}]*min-width:\s*0/i,'mobile month calendar fits width');
