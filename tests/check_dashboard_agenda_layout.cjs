@@ -70,6 +70,22 @@ vm.createContext(startup);vm.runInContext(legacyEntry,startup);startup.renderGio
 assert.doesNotMatch(startupBox.innerHTML,/gioAgendaDay/,'standalone Maand must not fall back to seven white week cards');
 assert.match(planner,/<link[^>]+id="gio-agenda-vertical-pro-css"[^>]+href="\/gio-agenda-vertical-pro\.css\?v=\d+"/,'stylesheet belongs to the standalone HTML');
 assert.match(planner,/<script[^>]+id="gio-agenda-vertical-pro-js"[^>]+src="\/gio-agenda-vertical-pro\.js\?v=\d+"/,'approved calendar must load in standalone HTML');
+// Exercise the real v2.1 RC init and its scheduled DOM decoration; its independent
+// legacy range renderer must not replace the month/calendar after a delayed callback.
+const fakeAgenda={innerHTML:'<table class="gvTable"><tbody><tr><td>GOEDGEKEURDE MAAND</td></tr></tbody></table>'};
+const scheduled=[];let observer,rcSaves=0,rcRefreshes=0;
+const rc={Date:Clock,data:{planning:[],projecten:[]},gioEsc:x=>String(x),today:()=>"2026-12-31",document:{readyState:'complete',body:{},getElementById:id=>id==='gioDashboardAgenda'?fakeAgenda:id==='analyse'?{classList:{contains:()=>false}}:null,querySelectorAll:()=>[]},setTimeout(fn){scheduled.push(fn);return scheduled.length},clearTimeout(){},MutationObserver:class{constructor(fn){observer=fn}observe(){}},gioLocalStorageCanSync:()=>false,save(){rcSaves++},gioApprovedAgendaRender(){rcRefreshes++;return true}};
+rc.window=rc;vm.createContext(rc);vm.runInContext(src('gio-v21-rc-testperiode.js'),rc);
+assert.ok(scheduled.length&&observer,'actual RC init registered timer and observer');
+const beforeRC=fakeAgenda.innerHTML;scheduled.splice(0).forEach(fn=>fn());
+assert.equal(fakeAgenda.innerHTML,beforeRC,'RC delayed decorator must not overwrite approved month calendar');
+observer([]);scheduled.splice(0).forEach(fn=>fn());
+assert.equal(fakeAgenda.innerHTML,beforeRC,'later DOM mutations must not overwrite approved month calendar');
+assert.equal(rcRefreshes,1,'RC calls the approved renderer only once after its normal init, not on DOM mutations');
+// An approved asset that is still loading (or failed) must not resurrect the legacy cards.
+delete rc.gioApprovedAgendaRender;const getRCElement=rc.document.getElementById;rc.document.getElementById=id=>id==='gio-agenda-vertical-pro-js'?{}:getRCElement(id);
+observer([]);scheduled.splice(0).forEach(fn=>fn());assert.equal(fakeAgenda.innerHTML,beforeRC,'while approved asset loads the legacy writer remains disabled');
+assert.equal(rcSaves,0,'calendar decoration must not save data');
 const css=src('gio-agenda-vertical-pro.css').split('@media(max-width:800px)')[1];assert.ok(css,'mobile styles must exist');
 assert.match(css,/\.gvWeekList\s*\{[^}]*min-width:\s*0/i,'mobile week calendar fits width');
 assert.match(css,/\.gvTable\s*\{[^}]*min-width:\s*0/i,'mobile month calendar fits width');

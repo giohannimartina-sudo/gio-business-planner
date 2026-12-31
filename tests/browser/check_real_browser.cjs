@@ -690,20 +690,27 @@ async function startupAgendaCase(mode,origin,dir){
   await storageReady(page);
   await openSection(page,'dashboard','Dashboard');
   const cal=page.locator('#gioDashboardAgenda');
+  // Wait beyond RC's 100/120ms decoration timers; the original failure was a later DOM overwrite.
+  await page.waitForTimeout(400);
   assert.equal(await cal.locator('.gvWeekDate').count(),7,'first standalone view uses approved UI');
   assert.equal(await cal.locator('.gioAgendaDay').count(),0,'legacy white cards never show');
   const old=await page.evaluate(()=>JSON.stringify(window.data.planning));
   await page.locator('#gioAgendaMode').selectOption('maand');
+  await page.waitForTimeout(400);
   const days=await page.evaluate(()=>{let d=new Date();return new Date(d.getFullYear(),d.getMonth()+1,0).getDate()});
   assert.equal(await cal.locator('.gvTable tbody tr').count(),days,'Maand contains each calendar date');
   assert.equal(await cal.locator('.gioAgendaDay').count(),0);
   const contrast=await cal.locator('.gvEmpty').first().evaluate(el=>{
-   const lum=v=>{const a=v.match(/[\d.]+/g).slice(0,3).map(n=>Number(n)/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4);return .2126*a[0]+.7152*a[1]+.0722*a[2]};
+   if(!el.isConnected)throw Error('Calendar entry disappeared during the contrast check');
+   const lum=v=>{const rgb=v.match(/[\d.]+/g);if(!rgb||rgb.length<3)throw Error('No readable computed CSS color: '+v);const a=rgb.slice(0,3).map(n=>Number(n)/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4);return .2126*a[0]+.7152*a[1]+.0722*a[2]};
    let bg=el;while(bg&&getComputedStyle(bg).backgroundColor==='rgba(0, 0, 0, 0)')bg=bg.parentElement;
    const t=lum(getComputedStyle(el).color),b=lum(getComputedStyle(bg).backgroundColor);return (Math.max(t,b)+.05)/(Math.min(t,b)+.05);
   });
   assert.ok(contrast>=4.5,'empty-calendar text needs adequate contrast: '+contrast);
   await cal.locator('[data-gv="next"]').click();await cal.locator('[data-gv="today"]').click();
+  await page.waitForTimeout(400);
+  assert.equal(await cal.locator('.gvTable tbody tr').count(),days,'month view survives later navigation/decoration');
+  assert.equal(await cal.locator('.gioAgendaDay').count(),0,'legacy renderer cannot return on later navigation');
   assert.equal(await page.evaluate(()=>JSON.stringify(window.data.planning)),old,'startup view and navigation do not change planning');
   pass(mode.name,'directe pagina: goedgekeurde kalender direct, maandkeuze, tekstcontrast en planningsdata intact');
  }catch(e){failures.push('agenda startup '+mode.name+' | '+e.message);console.error('FAIL agenda startup',mode.name,e.message)}

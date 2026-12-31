@@ -77,6 +77,10 @@
   analyseKpis.innerHTML=`<div class="gioFinanceTile"><small>Projecten</small><br><b>${projects.length}</b></div><div class="gioFinanceTile"><small>Geplande dagen</small><br><b>${totalPlan}</b></div><div class="gioFinanceTile"><small>Werkelijke dagen</small><br><b>${totalActual}</b></div><div class="gioFinanceTile"><small>Uitloopdagen</small><br><b class="${totalOver?'rcOver':''}">${totalOver}</b></div><div class="gioFinanceTile"><small>Openstaand</small><br><b>${euro(totalOpen)}</b></div>`;
  };
  function renderRangeAgenda(){
+  // The approved vertical agenda owns this DOM. Never paint the legacy week
+  // cards over it from the recurring RC decorator (nor while its asset loads).
+  // Retain the old renderer only for old standalone documents without the module.
+  if(typeof window.gioApprovedAgendaRender==='function'||document.getElementById('gio-agenda-vertical-pro-js'))return;
   const box=document.getElementById('gioDashboardAgenda');if(!box)return;let now=new Date(),start=new Date(now);start.setDate(now.getDate()-((now.getDay()+6)%7));let h='<div class="gioAgendaGrid">';
   for(let i=0;i<7;i++){let d=new Date(start);d.setDate(start.getDate()+i);let ds=iso(d),items=[];
    (data.projecten||[]).forEach((p,idx)=>{if(p.start&&ds>=p.start&&ds<=(p.eind||p.start))items.push({p,over:false,idx});else if(!isDone(p)&&(p.eind||p.start)&&ds>(p.eind||p.start)&&ds<=today())items.push({p,over:true,idx})});
@@ -114,6 +118,9 @@
    });
    if(changed)save();
   }
+  // RC may have loaded existing project ranges into planning during its normal
+  // initialization. Refresh the approved view once, not from its DOM observer.
+  if(typeof window.gioApprovedAgendaRender==='function')window.gioApprovedAgendaRender();
   setTimeout(runDecorate,100);
   const mo=new MutationObserver(()=>{clearTimeout(window.__rcT);window.__rcT=setTimeout(runDecorate,120)});
   mo.observe(document.body,{subtree:true,childList:true});
