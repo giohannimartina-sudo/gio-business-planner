@@ -5,6 +5,8 @@
    Geen MutationObserver. */
 (function(){
 'use strict';
+// Both the standalone document and an older cached shell may request this module.
+if(typeof window.gioApprovedAgendaRender==='function'){window.gioApprovedAgendaRender();return;}
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let cursor=new Date();cursor.setHours(12,0,0,0);
@@ -63,6 +65,7 @@ function renderAgenda(){
  });
 }
 
+window.gioApprovedAgendaRender=renderAgenda;
 window.renderGioDashboardAgenda=renderAgenda;
 // Navigation must render the latest current planning, not the snapshot at page load.
 // Keep the selected week/month and cursor; never save or mutate records on navigation.

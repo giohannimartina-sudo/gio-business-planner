@@ -18,7 +18,7 @@
 #gioDashboardAgenda .gvEvent *{color:#fff!important}
 #gioDashboardAgenda .gvEvent.done{background:#166534!important}
 #gioDashboardAgenda .gvEvent.late{background:#991b1b!important}
-#gioDashboardAgenda .gvEmpty{color:#9ca3af!important;font-size:9px!important;text-align:center!important;padding-top:8px!important}
+#gioDashboardAgenda .gvEmpty{color:#475569!important;font-size:9px!important;text-align:center!important;padding-top:8px!important}
 #gioDashboardAgenda .gvWeekList{display:grid!important;grid-template-columns:100px 1fr!important;gap:6px!important;min-width:760px!important}
 #gioDashboardAgenda .gvWeekDate{background:#f4c400!important;color:#111!important;border-radius:8px!important;padding:10px!important;font-weight:900!important;text-align:center!important}
 #gioDashboardAgenda .gvWeekEvents{background:#f8fafc!important;border:1px solid #d1d5db!important;border-radius:8px!important;padding:6px!important;min-height:50px!important}

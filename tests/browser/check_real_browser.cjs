@@ -71,7 +71,7 @@ const passed=[];
 let transferBackup=null;
 function pass(mode,step){const msg=mode+' | '+step;passed.push(msg);console.log('PASS',msg)}
 async function contextFor(profile,mode,origin){
- const context=await chromium.launchPersistentContext(profile,{headless:true,acceptDownloads:true,viewport:mode.viewport,isMobile:!!mode.isMobile,hasTouch:!!mode.hasTouch,deviceScaleFactor:mode.deviceScaleFactor||1,
+ const context=await chromium.launchPersistentContext(profile,{headless:true,...(process.env.GIO_CHROMIUM_EXECUTABLE?{executablePath:process.env.GIO_CHROMIUM_EXECUTABLE}:{}),acceptDownloads:true,viewport:mode.viewport,isMobile:!!mode.isMobile,hasTouch:!!mode.hasTouch,deviceScaleFactor:mode.deviceScaleFactor||1,
   args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost']});
  // All requests beyond the isolated loopback origin are blocked. No cloud login or live server.
  await context.route('**/*',route=>{
@@ -672,6 +672,43 @@ async function cloudPullCase(origin,dir){
  finally{if(context)await context.close().catch(()=>{})}
 }
 // Independent layout fixture: no real account, no existing browser profile or ledger.
+// Opening the original planner document directly must have the same approved layout,
+// even before the shell's asynchronous enhancements can run.
+async function startupAgendaCase(mode,origin,dir){
+ let context;
+ try{
+  context=await contextFor(path.join(dir,'agenda-startup-'+mode.name),mode,origin);
+  const page=context.pages()[0]||await context.newPage();
+  attachDiagnostics(page,'agenda startup '+mode.name);
+  await page.goto(origin+'/planner.html',{waitUntil:'domcontentloaded',timeout:20000});
+  await page.waitForFunction(()=>typeof window.gioApprovedAgendaRender==='function',{},{timeout:4000});
+  if(await page.locator('#loginScreen').isVisible()){
+   await page.locator('#loginPin').fill('1234');
+   await page.locator('#loginScreen button').click();
+   await page.locator('#loginScreen').waitFor({state:'hidden',timeout:5000});
+  }
+  await storageReady(page);
+  await openSection(page,'dashboard','Dashboard');
+  const cal=page.locator('#gioDashboardAgenda');
+  assert.equal(await cal.locator('.gvWeekDate').count(),7,'first standalone view uses approved UI');
+  assert.equal(await cal.locator('.gioAgendaDay').count(),0,'legacy white cards never show');
+  const old=await page.evaluate(()=>JSON.stringify(window.data.planning));
+  await page.locator('#gioAgendaMode').selectOption('maand');
+  const days=await page.evaluate(()=>{let d=new Date();return new Date(d.getFullYear(),d.getMonth()+1,0).getDate()});
+  assert.equal(await cal.locator('.gvTable tbody tr').count(),days,'Maand contains each calendar date');
+  assert.equal(await cal.locator('.gioAgendaDay').count(),0);
+  const contrast=await cal.locator('.gvEmpty').first().evaluate(el=>{
+   const lum=v=>{const a=v.match(/[\d.]+/g).slice(0,3).map(n=>Number(n)/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4);return .2126*a[0]+.7152*a[1]+.0722*a[2]};
+   let bg=el;while(bg&&getComputedStyle(bg).backgroundColor==='rgba(0, 0, 0, 0)')bg=bg.parentElement;
+   const t=lum(getComputedStyle(el).color),b=lum(getComputedStyle(bg).backgroundColor);return (Math.max(t,b)+.05)/(Math.min(t,b)+.05);
+  });
+  assert.ok(contrast>=4.5,'empty-calendar text needs adequate contrast: '+contrast);
+  await cal.locator('[data-gv="next"]').click();await cal.locator('[data-gv="today"]').click();
+  assert.equal(await page.evaluate(()=>JSON.stringify(window.data.planning)),old,'startup view and navigation do not change planning');
+  pass(mode.name,'directe pagina: goedgekeurde kalender direct, maandkeuze, tekstcontrast en planningsdata intact');
+ }catch(e){failures.push('agenda startup '+mode.name+' | '+e.message);console.error('FAIL agenda startup',mode.name,e.message)}
+ finally{if(context)await context.close().catch(()=>{})}
+}
 async function layoutCase(mode,origin,dir){
  let context,step='initialisatie layout';
  try{
@@ -766,6 +803,8 @@ async function main(){
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
   const origin='http://127.0.0.1:'+server.address().port;
   console.log('Isolated loopback fixture; no real account, no network cloud. PDF bytes:',pdf.length,'PNG bytes:',png.length);
+  for(const mode of modes)await startupAgendaCase(mode,origin,dir);
+  if(process.env.GIO_AGENDA_STARTUP_ONLY!=='1'){
   for(const mode of modes)await runMode(mode,origin,dir);
   for(const mode of modes)await layoutCase(mode,origin,dir);
   await missingNameCase(origin,dir);
@@ -773,6 +812,7 @@ async function main(){
   await historyCase(origin,dir);
   await legacyRestoreCase(origin,dir);
   await cloudPullCase(origin,dir);
+  }
   const writes=apiAttempts.filter(x=>x.method!=='GET'&&x.method!=='HEAD');
   if(writes.length) {failures.push('veiligheid | onbedoelde API-schrijfaanroep '+JSON.stringify(writes));console.error('FAIL: app attempted a write to stub API');}
   else pass('veiligheid','geen API-schrijfaanroepen, alle cloudroutes lokaal geweigerd');

@@ -193,19 +193,23 @@ export default function Home() {
     cloudPro.defer=true;
     doc.body.appendChild(cloudPro);
 
-    window.setTimeout(() => {
-      if (doc.getElementById('gio-agenda-vertical-pro-js')) return;
+    // Standalone planner loads its approved agenda before first display.
+    // Also cover a cached older planner document, without waiting five seconds.
+    if (!doc.getElementById('gio-agenda-vertical-pro-css')) {
       const css = doc.createElement('link');
       css.id = 'gio-agenda-vertical-pro-css';
       css.rel = 'stylesheet';
-      css.href = '/gio-agenda-vertical-pro.css?v=002';
+      css.href = '/gio-agenda-vertical-pro.css?v=004';
       doc.head.appendChild(css);
-
+    }
+    if (!doc.getElementById('gio-agenda-vertical-pro-js') || typeof frame.contentWindow?.gioApprovedAgendaRender !== 'function') {
       const agenda = doc.createElement('script');
       agenda.id = 'gio-agenda-vertical-pro-js';
-      agenda.src = '/gio-agenda-vertical-pro.js?v=003';
+      doc.getElementById(agenda.id)?.remove();
+      agenda.src = '/gio-agenda-vertical-pro.js?v=004';
+      agenda.onerror = () => { const box = doc.getElementById('gioDashboardAgenda'); if (box) box.textContent = 'Agenda kon niet worden geladen. Vernieuw de pagina.'; };
       doc.body.appendChild(agenda);
-    }, 5000);
+    }
 
     window.setTimeout(() => {
       if (doc.getElementById('gio-gmartina-documents-pro-js')) return;

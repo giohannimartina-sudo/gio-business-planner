@@ -197,6 +197,7 @@ html[data-gio-theme="dark"] body{background:#080a0f!important;color:#f9fafb!impo
 
 <link rel="stylesheet" href="/gio-v21-rc-testperiode.css">
 <link rel="stylesheet" href="/gio-mobile-test004.css?v=004">
+<link id="gio-agenda-vertical-pro-css" rel="stylesheet" href="/gio-agenda-vertical-pro.css?v=004">
 </head>
 <body class="gioV2">
 <div id="gioMobileTop"><div class="gioMobileBrand"><img src="/gio-logo-192.png" alt="GIO logo"><div><b>GIO Planner PRO</b><small id="gioMobileVersion">G MARTINA • VAKWERK EN TECHNIEK</small></div></div><button class="gioCloudMini" type="button" onclick="gioMobileGo('cloud',this)" aria-label="Cloud">☁️</button></div>
@@ -269,7 +270,7 @@ html[data-gio-theme="dark"] body{background:#080a0f!important;color:#f9fafb!impo
  <div class="card">
   <h2>📆 Agenda overzicht</h2>
   <div class="row"><div><label>Agenda weergave</label><select id="gioAgendaMode" onchange="renderGioDashboardAgenda()"><option value="week">Week</option><option value="maand">Maand</option></select></div></div>
-  <div id="gioDashboardAgenda"></div>
+  <div id="gioDashboardAgenda">Agenda wordt geladen…</div>
  </div>
 </section>
 
@@ -1439,7 +1440,7 @@ function gioRows(project){return{u:(data.uren||[]).filter(x=>x.project===project
 function gioInvoiceProjectKm(project){return (data.kmRegistraties||[]).filter(x=>project&&x.project===project&&x.doorberekenen!==false)}
 function gioInvoiceTotals(project){let tar=gioNum(document.getElementById('gioInvTarief')?.value)||35,btwp=gioNum(document.getElementById('gioInvBtwPct')?.value)||0,r=gioRows(project),uren=r.u.reduce((s,x)=>s+gioHours(x),0),arbeid=r.u.reduce((s,x)=>s+gioAmountHour(x,tar),0),mat=r.m.reduce((s,x)=>s+gioAmountMat(x),0),uit=r.uit.reduce((s,x)=>s+gioNum(x.bedrag),0),paid=r.pay.reduce((s,x)=>s+gioAmountPay(x),0),km=gioInvoiceProjectKm(project).reduce((sum,x)=>sum+(+x.bedrag||((+x.km||0)*(+x.tarief||0))),0),sub=arbeid+mat+km+(document.getElementById('gioInvShowUitgaven')?.checked?uit:0),btw=btwp>0?sub*(btwp/100):0,total=sub+btw;return{uren,arbeid,mat,uit,km,paid,sub,btw,total,open:total-paid}}
 function gioFillProjectSelects(){let opts=gioProjectNames().map(p=>`<option value="${gioEsc(p)}">${gioEsc(p)}</option>`).join('');['gioInvProject'].forEach(id=>{let el=document.getElementById(id);if(el){let v=el.value;el.innerHTML=opts;if(v)el.value=v}})}
-function renderGioDashboardAgenda(){let box=document.getElementById('gioDashboardAgenda');if(!box)return;let todayDate=new Date();let start=new Date(todayDate);start.setDate(todayDate.getDate()-((todayDate.getDay()+6)%7));let html='<div class="gioAgendaGrid">';for(let i=0;i<7;i++){let d=new Date(start);d.setDate(start.getDate()+i);let iso=d.toISOString().slice(0,10);let items=(data.planning||[]).filter(x=>x.datum===iso);html+=`<div class="gioAgendaDay"><b>${d.toLocaleDateString('nl-NL',{weekday:'short',day:'2-digit',month:'2-digit'})}</b>`+(items.length?items.map(x=>`<div class="gioEvent ${x.status==='Gereed'?'done':''}"><b>${gioEsc(x.tijd||'--:--')} ${gioEsc(x.project||'-')}</b><br><small>${gioEsc(x.klant||'')}</small></div>`).join(''):'<small>Geen planning</small>')+'</div>'}box.innerHTML=html+'</div>'}
+function renderGioDashboardAgenda(){if(typeof window.gioApprovedAgendaRender==='function')return window.gioApprovedAgendaRender();let box=document.getElementById('gioDashboardAgenda');if(box)box.textContent='Agenda wordt geladen…';}
 function gioInvoiceSetDue(){if(!document.getElementById('gioInvDate')||!document.getElementById('gioInvDue'))return;let d=new Date(gioInvDate.value||today());d.setDate(d.getDate()+(+gioInvPayDays.value||14));gioInvDue.value=d.toISOString().slice(0,10)}
 function gioRenderInvoice(){gioFillProjectSelects();gioFillKmSelects();gioRenderKm();if(document.getElementById('gioInvDate')&&!gioInvDate.value)gioInvDate.value=today();if(document.getElementById('gioInvDue')&&!gioInvDue.value)gioInvoiceSetDue();let p=gioInvProject?.value||gioProjectNames()[0]||'',r=gioRows(p),t=gioInvoiceTotals(p),cl=gioClient(p),pr=(data.projecten||[]).find(x=>x.naam===p)||{};let su=gioInvShowUren?.checked,st=gioInvShowTijden?.checked,sm=gioInvShowMateriaal?.checked,sb=gioInvShowBon?.checked,sp=gioInvShowBetalingen?.checked;if(gioInvoiceSummary)gioInvoiceSummary.innerHTML=`<div class="gioV2Summary"><div><small>Uren</small><br><b>${t.uren.toFixed(2)}</b></div><div><small>Arbeid</small><br><b>${euro(t.arbeid)}</b></div><div><small>Materiaal</small><br><b>${euro(t.mat)}</b></div><div><small>Betaald</small><br><b>${euro(t.paid)}</b></div><div><small>Open</small><br><b>${euro(t.open)}</b></div></div>`;let detailRows='';
 let kmFactuurRows=gioInvoiceProjectKm(p);
@@ -1854,5 +1855,6 @@ function gioKmOpenGoogleMaps(){const a=kmVan.value.trim(),b=kmNaar.value.trim();
 
 </script>
 <script src="/gio-mobile-test004.js?v=005"></script>
+<script id="gio-agenda-vertical-pro-js" src="/gio-agenda-vertical-pro.js?v=004" onerror="document.getElementById('gioDashboardAgenda').textContent='Agenda kon niet worden geladen. Vernieuw de pagina.'"></script>
 </body>
 </html>

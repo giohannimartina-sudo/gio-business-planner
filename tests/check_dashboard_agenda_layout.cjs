@@ -60,6 +60,16 @@ assert.equal(c.show('dashboard','fake-button'),'navigation-result');
 assert.deepEqual(navCalls,[['dashboard','fake-button']]);
 assert.match(cal.innerHTML,/FICTIEF NIEUW NA WEERGAVE/,'opening the dashboard refreshes its agenda from current data');
 data.planning.pop(); // only revert the fictitious test insertion, not something done by the app
+// The original standalone page renderer must never draw seven legacy cards when Maand is selected.
+const planner=src('planner.html');
+const legacyEntry=planner.split('\n').find(line=>line.startsWith('function renderGioDashboardAgenda()'));
+assert.ok(legacyEntry,'standalone agenda entry point present');
+const startupBox={innerHTML:'',textContent:'',querySelectorAll:()=>[]};
+const startup={Date:Clock,data,gioEsc:s=>String(s),document:{getElementById:id=>id==='gioDashboardAgenda'?startupBox:{value:'maand'}}};startup.window=startup;
+vm.createContext(startup);vm.runInContext(legacyEntry,startup);startup.renderGioDashboardAgenda();
+assert.doesNotMatch(startupBox.innerHTML,/gioAgendaDay/,'standalone Maand must not fall back to seven white week cards');
+assert.match(planner,/<link[^>]+id="gio-agenda-vertical-pro-css"[^>]+href="\/gio-agenda-vertical-pro\.css\?v=\d+"/,'stylesheet belongs to the standalone HTML');
+assert.match(planner,/<script[^>]+id="gio-agenda-vertical-pro-js"[^>]+src="\/gio-agenda-vertical-pro\.js\?v=\d+"/,'approved calendar must load in standalone HTML');
 const css=src('gio-agenda-vertical-pro.css').split('@media(max-width:800px)')[1];assert.ok(css,'mobile styles must exist');
 assert.match(css,/\.gvWeekList\s*\{[^}]*min-width:\s*0/i,'mobile week calendar fits width');
 assert.match(css,/\.gvTable\s*\{[^}]*min-width:\s*0/i,'mobile month calendar fits width');
