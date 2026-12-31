@@ -222,6 +222,25 @@ async function runMode(mode,origin,dir){
   pass(mode.name,'weergave en navigatiescherm');
   step='fictief project en uren';await seed(frame,mode.name);pass(mode.name,step);
   step='grote PDF/foto via formulier';await addMaterial(frame,filePdf,'FICTIEVE PDF');await addPhoto(frame);await addLegacyPdf(frame);await verifySaved(frame,'eerste opslag');pass(mode.name,step);
+  step='projectdetails bonnen en project-CSV';
+  await openSection(frame,'projecten','Projecten');
+  await frame.evaluate(()=>window.renderProjecten());
+  await frame.locator('#projectDetailSelect').selectOption('FICTIEF PROJECT');
+  const projectBox=frame.locator('#projectDetailsBox');
+  const materialTable=projectBox.locator('table').nth(1);
+  assert.ok(!(await materialTable.innerText()).includes('data:application/pdf'));
+  assert.ok((await materialTable.innerText()).includes('FICTIEF-NR'));
+  assert.equal(await materialTable.getByRole('button',{name:'PDF downloaden'}).count(),2);
+  assert.ok((await materialTable.evaluate(el=>el.scrollWidth))<3000,'receipt bytes must not stretch the project table');
+  for(const button of await materialTable.getByRole('button',{name:'PDF downloaden'}).all()){
+   const [attachment]=await Promise.all([page.waitForEvent('download'),button.click()]);
+   assert.equal(createHash('sha256').update(fs.readFileSync(await attachment.path())).digest('hex'),createHash('sha256').update(pdf).digest('hex'));
+  }
+  const [projectCsv]=await Promise.all([page.waitForEvent('download'),projectBox.getByRole('button',{name:'Project export voor factuur'}).click()]);
+  const csv=fs.readFileSync(await projectCsv.path(),'utf8');
+  assert.ok(!csv.includes('data:application/pdf')&&csv.includes('FICTIEF-NR')&&csv.includes(filePdf.name));
+  await verifySaved(frame,'projectweergave en export wijzigen data niet');
+  pass(mode.name,step);
   step='export met echte download';const exported=await exportJson(frame,page);verifyRecords(exported.data,'download');assert.ok(!exported.name.includes('ONVOLLEDIG'),'complete fixture export marked incomplete');if(mode.name==='desktop')transferBackup=exported.data;pass(mode.name,step);
   step='online herladen/serviceworker cache';await frame.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));await page.reload({waitUntil:'load',timeout:20000});frame=await ready(page);await verifySaved(frame,'online herladen');pass(mode.name,step);
   // Wait for the app's own service worker, not a test network substitute.
@@ -240,8 +259,18 @@ async function missingNameCase(origin,dir){
  try{
   context=await contextFor(path.join(dir,'missing'),modes[0],origin);
   const {page,frame,diagnostics}=await preparePage(context,origin,'ontbrekende bon');
-  await frame.evaluate(()=>{window.data.materiaal.push({id:'FICTIEF-MISSING',datum:'2026-12-29',omschrijving:'FICTIEF ONTBREKEND',bedrag:1,bonNaam:'FICTIEF-MISSING.pdf',bon:'',historie:[],doorberekenen:true,kostenType:'Projectmateriaal'});window.save()});
-  await storageReady(frame);diagnostics.allowIncomplete();
+  await seed(frame,'ontbrekende bon');
+  await frame.evaluate(()=>{window.data.materiaal.push({id:'FICTIEF-MISSING',datum:'2026-12-29',project:'FICTIEF PROJECT',lev:'FICTIEF',oms:'FICTIEF ONTBREKEND',omschrijving:'FICTIEF ONTBREKEND',bedrag:1,bonNaam:'FICTIEF-MISSING.pdf',bon:'',historie:[],doorberekenen:true,kostenType:'Projectmateriaal'});window.save()});
+  await storageReady(frame);
+  await openSection(frame,'projecten','Projecten');
+  await frame.evaluate(()=>window.renderProjecten());
+  await frame.locator('#projectDetailSelect').selectOption('FICTIEF PROJECT');
+  const cell=frame.locator('#projectDetailsBox table').nth(1).locator('tbody td').nth(3);
+  assert.match(await cell.innerText(),/Ontbreekt/);
+  assert.equal(await cell.getByRole('button').count(),0);
+  assert.equal(await cell.locator('span').getAttribute('title'),'FICTIEF-MISSING.pdf');
+  pass('negatief','project toont benoemde ontbrekende bon zonder onbruikbare downloadknop');
+  diagnostics.allowIncomplete();
   const exported=await exportJson(frame,page);
   assert.ok(exported.name.includes('ONVOLLEDIG'),'Een PRO bon met bestandsnaam maar zonder inhoud wordt gemarkeerd als complete MASTER-export');
   assert.equal(await frame.evaluate(()=>localStorage.getItem('gioLastMasterExport')),null,'Onvolledige export mag geen succesvolle MASTER markeren');

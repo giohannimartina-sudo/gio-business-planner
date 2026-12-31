@@ -1079,6 +1079,54 @@ function renderProjecten(){
  }).join('');
  renderProjectDetails();
 }
+// Bon can be a legacy receipt number or a PRO attachment. Never insert file bytes in a table/CSV.
+function gioProjectReceiptMime(value){
+ if(typeof value!=='string')return '';
+ const m=value.match(/^data:(application\/pdf|image\/(?:jpeg|png|webp|gif));base64,/i);
+ if(!m)return '';
+ const b64=value.slice(m[0].length);
+ return b64.length&&b64.length%4===0&&/^[A-Za-z0-9+/]+={0,2}$/.test(b64)?m[1].toLowerCase():'';
+}
+function gioProjectReceiptParts(x){
+ const parts=[];
+ const number=typeof x.bon==='string'||typeof x.bon==='number'?String(x.bon).trim():'';
+ if(number&&!/^(data:|blob:)/i.test(number))parts.push({text:number});
+ for(const [field,nameField] of [['bon','bonNaam'],['pdf','pdfNaam'],['foto','fotoNaam']]){
+  const value=x[field],name=String(x[nameField]??'').trim(),mime=gioProjectReceiptMime(value);
+  if(mime){
+   const pdf=mime==='application/pdf';
+   const ext=pdf?'pdf':mime==='image/jpeg'?'jpg':mime.split('/')[1];
+   parts.push({field,name:name||('bon.'+ext),label:pdf?'PDF downloaden':'Foto downloaden',mime});
+  }else if(name||typeof value==='string'&&/^(data:|blob:)/i.test(value)){
+   parts.push({missing:true,name:name||'Onleesbare bijlage'});
+  }
+ }
+ return parts;
+}
+function gioProjectReceiptCell(x){
+ const idx=data.materiaal.indexOf(x);
+ return gioProjectReceiptParts(x).map(p=>p.field
+  ?`<button type="button" class="btn2" style="white-space:nowrap" onclick="gioDownloadProjectReceipt(${idx},'${p.field}')" title="${gioEsc(p.name)}">${p.mime==='application/pdf'?'📄':'📷'} ${p.label}</button>`
+  :p.missing?`<span title="${gioEsc(p.name)}" aria-label="Ontbreekt: ${gioEsc(p.name)}">⚠️ Ontbreekt</span>`
+  :`<span style="overflow-wrap:anywhere">${gioEsc(p.text)}</span>`).join('<br>')||'-';
+}
+function gioProjectReceiptText(x){
+ return gioProjectReceiptParts(x).map(p=>p.field?p.name:p.missing?'Ontbreekt: '+p.name:p.text).join(' | ');
+}
+function gioDownloadProjectReceipt(index,field){
+ if(!Number.isInteger(index)||!['bon','pdf','foto'].includes(field))return false;
+ const x=data.materiaal[index];if(!x)return false;
+ const part=gioProjectReceiptParts(x).find(p=>p.field===field);
+ if(!part){alert('De bon ontbreekt of is niet leesbaar.');return false;}
+ try{
+  const raw=atob(x[field].slice(x[field].indexOf(',')+1)),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+  const url=URL.createObjectURL(new Blob([bytes],{type:part.mime}));
+  try{
+   const a=document.createElement('a');a.href=url;a.download=part.name;a.click();
+  }finally{setTimeout(()=>URL.revokeObjectURL(url),60000);}
+  return true;
+ }catch(e){alert('De bon kan niet worden gedownload.');return false;}
+}
 function renderProjectDetails(){
  if(!document.getElementById('projectDetailsBox'))return;
  let naam=projectDetailSelect.value;
@@ -1109,7 +1157,7 @@ function renderProjectDetails(){
  <tfoot><tr><th colspan="4">Totaal uren/arbeid</th><th>${t.urenSom.toFixed(2).replace('.',',')} u</th><th>${euro(t.arbeid)}</th><th></th></tr></tfoot></table>
  <h4>Materialen op dit project</h4>
  <table><thead><tr><th>Datum</th><th>Leverancier</th><th>Materiaal</th><th>Bon</th><th>Bedrag</th></tr></thead>
- <tbody>${t.mat.length?t.mat.map(x=>`<tr><td>${formatDateNL(x.datum)}</td><td>${x.lev}</td><td>${x.oms}</td><td>${x.bon||'-'}</td><td>${euro(x.bedrag)}</td></tr>`).join(''):'<tr><td colspan="5">Geen materialen geboekt</td></tr>'}</tbody>
+ <tbody>${t.mat.length?t.mat.map(x=>`<tr><td>${formatDateNL(x.datum)}</td><td>${x.lev}</td><td>${x.oms}</td><td>${gioProjectReceiptCell(x)}</td><td>${euro(x.bedrag)}</td></tr>`).join(''):'<tr><td colspan="5">Geen materialen geboekt</td></tr>'}</tbody>
  <tfoot><tr><th colspan="4">Totaal materiaal</th><th>${euro(t.materiaal)}</th></tr></tfoot></table>
  <div class="card" style="background:#fff7d1;margin-top:14px;">
   <h3>Facturatie samenvatting</h3>
@@ -1307,8 +1355,8 @@ function exportProjectCSV(naam){
   ...t.uren.map(x=>[formatDateNL(x.datum),x.klant||'',x.start,x.einde,String(x.uren).replace('.',','),euro(x.bedrag)]),
   [],
   ['Materiaal'],
-  ['Datum','Leverancier','Materiaal','Bonnummer','Bedrag'],
-  ...t.mat.map(x=>[formatDateNL(x.datum),x.lev,x.oms,x.bon,euro(x.bedrag)])
+  ['Datum','Leverancier','Materiaal','Bonnummer / bijlage','Bedrag'],
+  ...t.mat.map(x=>[formatDateNL(x.datum),x.lev,x.oms,gioProjectReceiptText(x),euro(x.bedrag)])
  ];
  downloadCSV(rows,'Project_'+naam.replace(/[^a-z0-9]/gi,'_')+'_'+today()+'.csv')
 }
