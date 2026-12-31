@@ -141,6 +141,9 @@ async function seed(frame,mode){
 async function addMaterial(frame,file,description){
  await openSection(frame,'materialenpro2','Materialen & Deelbetaling PRO','gioMaterialsInit');
  await frame.locator('#materialenpro2 button[onclick="gioMatNew()"]').click();
+ // A PRO material record without an explicitly selected project is not a project receipt.
+ await frame.locator('#gioMatProject').selectOption('FICTIEF PROJECT');
+ await frame.locator('#gioMatClient').selectOption('FICTIEF KLANT');
  await frame.locator('#gioMatSupplier').fill('FICTIEF LEVERANCIER');
  await frame.locator('#gioMatDescription').fill(description);
  await frame.locator('#gioMatAmount').fill('12.34');
@@ -150,6 +153,7 @@ async function addMaterial(frame,file,description){
  }
  await frame.locator('#gioMatForm button[onclick="gioMatSave()"]').click();
  await storageReady(frame);
+ assert.ok(await frame.evaluate(description=>window.data.materiaal.some(x=>x.oms===description&&x.project==='FICTIEF PROJECT'&&x.klant==='FICTIEF KLANT'),description),'PRO material must be booked on the selected project');
 }
 async function addPhoto(frame){
  await openSection(frame,'uitgavenpro2','Uitgaven & Investeringen PRO','gioExpensesInit');
@@ -230,6 +234,8 @@ async function runMode(mode,origin,dir){
   const materialTable=projectBox.locator('table').nth(1);
   assert.ok(!(await materialTable.innerText()).includes('data:application/pdf'));
   assert.ok((await materialTable.innerText()).includes('FICTIEF-NR'));
+  assert.ok((await materialTable.innerText()).includes('FICTIEF LEVERANCIER'));
+  assert.ok(!(await materialTable.innerText()).includes('undefined'));
   assert.equal(await materialTable.getByRole('button',{name:'PDF downloaden'}).count(),2);
   assert.ok((await materialTable.evaluate(el=>el.scrollWidth))<3000,'receipt bytes must not stretch the project table');
   for(const button of await materialTable.getByRole('button',{name:'PDF downloaden'}).all()){
@@ -238,7 +244,7 @@ async function runMode(mode,origin,dir){
   }
   const [projectCsv]=await Promise.all([page.waitForEvent('download'),projectBox.getByRole('button',{name:'Project export voor factuur'}).click()]);
   const csv=fs.readFileSync(await projectCsv.path(),'utf8');
-  assert.ok(!csv.includes('data:application/pdf')&&csv.includes('FICTIEF-NR')&&csv.includes(filePdf.name));
+  assert.ok(!csv.includes('data:application/pdf')&&csv.includes('FICTIEF-NR')&&csv.includes(filePdf.name)&&csv.includes('FICTIEF LEVERANCIER'));
   await verifySaved(frame,'projectweergave en export wijzigen data niet');
   pass(mode.name,step);
   step='export met echte download';const exported=await exportJson(frame,page);verifyRecords(exported.data,'download');assert.ok(!exported.name.includes('ONVOLLEDIG'),'complete fixture export marked incomplete');if(mode.name==='desktop')transferBackup=exported.data;pass(mode.name,step);

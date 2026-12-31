@@ -1157,7 +1157,7 @@ function renderProjectDetails(){
  <tfoot><tr><th colspan="4">Totaal uren/arbeid</th><th>${t.urenSom.toFixed(2).replace('.',',')} u</th><th>${euro(t.arbeid)}</th><th></th></tr></tfoot></table>
  <h4>Materialen op dit project</h4>
  <table><thead><tr><th>Datum</th><th>Leverancier</th><th>Materiaal</th><th>Bon</th><th>Bedrag</th></tr></thead>
- <tbody>${t.mat.length?t.mat.map(x=>`<tr><td>${formatDateNL(x.datum)}</td><td>${x.lev}</td><td>${x.oms}</td><td>${gioProjectReceiptCell(x)}</td><td>${euro(x.bedrag)}</td></tr>`).join(''):'<tr><td colspan="5">Geen materialen geboekt</td></tr>'}</tbody>
+ <tbody>${t.mat.length?t.mat.map(x=>`<tr><td>${formatDateNL(x.datum)}</td><td>${gioEsc(x.lev||x.leverancier||"-")}</td><td>${gioEsc(x.oms||x.omschrijving||"-")}</td><td>${gioProjectReceiptCell(x)}</td><td>${euro(x.bedrag)}</td></tr>`).join(''):'<tr><td colspan="5">Geen materialen geboekt</td></tr>'}</tbody>
  <tfoot><tr><th colspan="4">Totaal materiaal</th><th>${euro(t.materiaal)}</th></tr></tfoot></table>
  <div class="card" style="background:#fff7d1;margin-top:14px;">
   <h3>Facturatie samenvatting</h3>
@@ -1356,7 +1356,7 @@ function exportProjectCSV(naam){
   [],
   ['Materiaal'],
   ['Datum','Leverancier','Materiaal','Bonnummer / bijlage','Bedrag'],
-  ...t.mat.map(x=>[formatDateNL(x.datum),x.lev,x.oms,gioProjectReceiptText(x),euro(x.bedrag)])
+  ...t.mat.map(x=>[formatDateNL(x.datum),x.lev||x.leverancier||'',x.oms||x.omschrijving||'',gioProjectReceiptText(x),euro(x.bedrag)])
  ];
  downloadCSV(rows,'Project_'+naam.replace(/[^a-z0-9]/gi,'_')+'_'+today()+'.csv')
 }

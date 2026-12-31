@@ -7,7 +7,7 @@ const pdf='data:application/pdf;base64,'+Buffer.from('%PDF-1.4\n'+'FICTIEF\n'.re
 const photo='data:image/png;base64,AAECAwQ=';
 const project='FICTIEF PROJECT';
 const data={projecten:[{naam:project,status:'Open'}],uren:[{project,datum:'2026-12-29',uren:1,bedrag:35}],materiaal:[
- {project,datum:'2026-12-29',lev:'FICTIEF',oms:'Nieuwe PDF',bon:pdf,bonNaam:'nieuw.pdf',bedrag:12.34},
+ {project,datum:'2026-12-29',leverancier:'FICTIEF PRO LEVERANCIER',omschrijving:'Nieuwe PDF',bon:pdf,bonNaam:'nieuw.pdf',bedrag:12.34},
  {project,datum:'2026-12-29',lev:'FICTIEF',oms:'Oude PDF',bon:'FICTIEF-NR',pdf,pdfNaam:'oud.pdf',bedrag:2.34},
  {project,datum:'2026-07-14',lev:'FICTIEF',oms:'Ontbrekende bon',bon:'',bonNaam:'verloren.pdf',bedrag:5},
  {project,datum:'2026-12-29',lev:'FICTIEF',oms:'Foto',foto:photo,bedrag:0},
@@ -29,6 +29,7 @@ assert.ok(!box.innerHTML.includes('data:application/pdf'),'project must not rend
 assert.ok(box.innerHTML.includes('PDF downloaden'));
 assert.ok(box.innerHTML.includes('Foto downloaden'));
 assert.ok(box.innerHTML.includes('FICTIEF-NR'));
+assert.ok(box.innerHTML.includes('FICTIEF PRO LEVERANCIER')&&box.innerHTML.includes('Nieuwe PDF'));
 assert.ok(box.innerHTML.includes('Ontbreekt'));
 assert.ok(box.innerHTML.includes('verloren.pdf'));
 assert.ok(!box.innerHTML.includes('<img onerror='));
@@ -38,6 +39,7 @@ assert.ok(box.innerHTML.length<15000,'project table must not embed binary data')
 c.exportProjectCSV(project);
 const exported=JSON.stringify(c.rows);
 assert.ok(!exported.includes('data:'));
+assert.ok(exported.includes('FICTIEF PRO LEVERANCIER')&&exported.includes('Nieuwe PDF'));
 assert.ok(exported.includes('nieuw.pdf')&&exported.includes('FICTIEF-NR')&&exported.includes('oud.pdf')&&exported.includes('Ontbreekt: verloren.pdf'));
 assert.ok(exported.includes('€ 54,68'));
 (async()=>{
