@@ -15,8 +15,8 @@ db.exec('PRAGMA journal_mode=WAL; DROP TABLE IF EXISTS sync_state; CREATE TABLE 
 // is independently exercised by the real Chromium test using valid PDF/PNG files.
 const receipt='data:application/pdf;base64,'+Buffer.alloc(65536,65).toString('base64');
 const photo='data:image/png;base64,'+Buffer.alloc(65536,90).toString('base64');
-const base = {klanten:[{naam:'FICTIEF A'}],projecten:[{naam:'FICTIEF PROJECT',klant:'FICTIEF A'}],uren:[],materiaal:[{id:'FICTIEF-BON',bonNaam:'FICTIEVE.pdf',bon:receipt}],uitgaven:[{id:'FICTIEF-FOTO',bonNaam:'FICTIEVE.png',bon:photo}],medewerkers:[],ritten:[],facturen:[],offertes:[],planning:[],vrijedagen:[],kmRegistraties:[],klantBetalingen:[]};
-function attachments(d,label){assert.equal(d.materiaal.find(x=>x.id==='FICTIEF-BON')?.bon,receipt,label+' PDF bytes missing');assert.equal(d.uitgaven.find(x=>x.id==='FICTIEF-FOTO')?.bon,photo,label+' photo bytes missing');}
+const base = {klanten:[{naam:'FICTIEF A'}],projecten:[{naam:'FICTIEF PROJECT',klant:'FICTIEF A'}],uren:[],materiaal:[{id:'FICTIEF-BON',bonNaam:'FICTIEVE.pdf',bon:receipt},{id:'FICTIEF-HISTORISCH-VERLOREN',pdfNaam:'FICTIEF-HISTORISCH.pdf',pdf:''}],uitgaven:[{id:'FICTIEF-FOTO',bonNaam:'FICTIEVE.png',bon:photo}],medewerkers:[],ritten:[],facturen:[],offertes:[],planning:[],vrijedagen:[],kmRegistraties:[],klantBetalingen:[]};
+function attachments(d,label){assert.equal(d.materiaal.find(x=>x.id==='FICTIEF-BON')?.bon,receipt,label+' PDF bytes missing');assert.equal(d.uitgaven.find(x=>x.id==='FICTIEF-FOTO')?.bon,photo,label+' photo bytes missing');assert.equal(d.materiaal.find(x=>x.id==='FICTIEF-HISTORISCH-VERLOREN')?.pdf,'',label+' known absent receipt should remain unchanged');}
 const initialRevision = '2026-12-22T10:00:00.123456+00:00';
 db.prepare('INSERT INTO sync_state VALUES(?,?,?,?)').run('gio-master',JSON.stringify(base),initialRevision,'testfixture');
 const row = () => { const r=db.prepare('SELECT * FROM sync_state WHERE device_key=?').get('gio-master');return r?{...r,payload:JSON.parse(r.payload)}:null; };
@@ -163,7 +163,7 @@ global.fetch = async (input,opts={})=>{
   delete B.d.gioSafeMasterPreviewActive007;pass('automatic cloud pull waits during local restore preview');
   // Idle receiver picks up the new revision through its own scheduled tick.
   await until(()=>projects(B).includes('FICTIEF DESKTOP')&&journal(B).localHash&&!journal(B).blocked);
-  assert.equal(pending(B),false);attachments(B.d.data,'auto mobile pull');pass('idle mobile automatically receives the desktop revision and attachment bytes');
+  assert.equal(pending(B),false);attachments(B.d.data,'auto mobile pull');pass('idle mobile automatically receives the desktop revision with intact attachment bytes despite a previously confirmed missing receipt');
   // Simultaneous offline edits on the old base must not be overwritten on reconnect.
   B.d.setOnline(false);B.d.addFixtureProject('FICTIEF MOBIEL CONFLICT');
   await until(()=>JSON.parse(B.store.get('gioCloudSyncMetaV027')).localHash!==null);

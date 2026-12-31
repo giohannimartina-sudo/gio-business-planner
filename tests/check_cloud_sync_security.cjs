@@ -4,6 +4,9 @@ const fs=require('node:fs'),vm=require('node:vm');
 const owner='11111111-1111-4111-8111-111111111111';
 const auth='https://loginproject.supabase.co', master='https://masterproject.supabase.co';
 const revision='2026-12-22T11:00:00.123456+00:00';
+const lost={datum:'2026-07-14',bedrag:5,bonNaam:'FICTIEF-VERLOREN.pdf',bon:''};
+const secondLost={...lost,bedrag:10};
+const attached={...lost,bon:'data:application/pdf;base64,JVBERg=='};
 const payload={klanten:[{naam:'Test'}],projecten:[],uren:[],offertes:[],facturen:[],planning:[],uitgaven:[],materiaal:[],vrijedagen:[],kmRegistraties:[],klantBetalingen:[]};
 const req=(method='GET',body,token='owner',query='')=>new Request('https://example.test/api/gio-sync'+query,{method,headers:token?{Authorization:'Bearer '+token,'Content-Type':'application/json'}:{},...(body?{body:JSON.stringify(body)}:{})});
 function config(){Object.assign(process.env,{GIO_SYNC_OWNER_ID:owner,NEXT_PUBLIC_SUPABASE_URL:auth,NEXT_PUBLIC_SUPABASE_ANON_KEY:'test-public',SUPABASE_URL:master,SUPABASE_SECRET_KEY:'sb_secret_mock',GIO_SYNC_ALLOW_WRITES:'true',VERCEL_ENV:'production'})}
@@ -45,12 +48,23 @@ test('server auth, no-store, read-only preview, strict atomic revisions and diag
  mock(null);writeStatus=409;r=await route.POST(req('POST',{payload,base_updated_at:null}));assert.equal(r.status,409);
  mock();delete process.env.GIO_SYNC_ALLOW_WRITES;r=await route.POST(req('POST',{payload,base_updated_at:revision}));assert.equal(r.status,403);assert.equal(calls.length,1);
 });
+test('server permits historical missing attachments, but rejects newly missing ones without a write',async()=>{
+ const route=await import('../app/api/gio-sync/route.js');
+ config();
+ const old={...payload,materiaal:[lost,attached]};
+ const send=async(next)=>{mock({device_key:'gio-master',updated_at:revision,payload:old});return route.POST(req('POST',{payload:next,base_updated_at:revision}))};
+ let r=await send({...old,uren:[{uren:2}]});assert.equal(r.status,200,'known absent receipt should not block an unrelated new hour');
+ r=await send({...old,materiaal:[secondLost,attached]});assert.equal(r.status,409,'same name and count is not evidence that a different booking is known missing');assert.equal((await r.json()).protectedAttachments,true);assert.ok(calls.every(c=>!c.opts.method||c.opts.method==='GET'));
+ r=await send({...old,materiaal:[lost,lost]});assert.equal(r.status,409,'extra identical missing occurrence must not be accepted');
+ r=await send({...old,materiaal:[attached,attached]});assert.equal(r.status,200,'restoring an original is allowed');
+});
 test('client checks token, never auto-pulls, backs up explicit pull, never writes preview',async()=>{
  const local=new Map(),network=[], timers=[];
  const localData={...structuredClone(payload),klanten:[{naam:'Lokale test'}]};
- let accept=false, session=null, failStore=false, incoming=payload, prior=null, legacySaves=0;
- const mockDoc={getElementById:()=>null,readyState:'loading',addEventListener:()=>{}};
- const box={document:mockDoc,data:localData,navigator:{onLine:true,userAgent:'test'},localStorage:{getItem:k=>local.get(k)||null,setItem:(k,v)=>{if(failStore&&k==='gioCloudLocalSnapshotV027')throw Error('quota');local.set(k,v)},removeItem:k=>local.delete(k)},confirm:()=>accept,fetch:async(url,opts)=>{network.push({url,opts});return Response.json(url.includes('gio-sync-test')?{ok:true,hasMaster:true,readOnly:true}:{configured:true,row:{updated_at:revision,payload:incoming},readOnly:true})},save:()=>{legacySaves++},gioRestoreCloudSnapshot:async(p,guard)=>{
+ let accept=false, session=null, failStore=false, incoming=payload, prior=null, legacySaves=0, incomingRevision=revision;
+ const status={textContent:'',className:''};
+ const mockDoc={getElementById:id=>id==='gioCloudState'?status:null,readyState:'loading',addEventListener:()=>{}};
+ const box={document:mockDoc,data:localData,navigator:{onLine:true,userAgent:'test'},localStorage:{getItem:k=>local.get(k)||null,setItem:(k,v)=>{if(failStore&&k==='gioCloudLocalSnapshotV027')throw Error('quota');local.set(k,v)},removeItem:k=>local.delete(k)},confirm:()=>accept,fetch:async(url,opts)=>{network.push({url,opts});return Response.json(url.includes('gio-sync-test')?{ok:true,hasMaster:true,readOnly:true}:{configured:true,row:{updated_at:incomingRevision,payload:incoming},readOnly:true})},save:()=>{legacySaves++},gioRestoreCloudSnapshot:async(p,guard)=>{
  if(failStore||!guard()||!box.gioCloudCanApplyRemoteSnapshot())throw Error('fixture transaction failure');
  prior=structuredClone(localData);Object.keys(localData).forEach(k=>delete localData[k]);Object.assign(localData,structuredClone(p));
  local.set('gioCloudSyncMetaV027',JSON.stringify({protocol:3,token:'fixture',blocked:true,dirty:true,localHash:null}));local.set('gioCloudPendingV027','1');return true;
@@ -75,6 +89,26 @@ test('client checks token, never auto-pulls, backs up explicit pull, never write
  incoming={uren:[],klanten:[],projecten:[]};assert.equal(await box.gioCloudPull(),false);assert.equal(localData.klanten[0].naam,'Lokale test');
  incoming=payload;assert.equal(await box.gioCloudPull(),true);assert.equal(localData.klanten[0].naam,'Test');assert.equal(prior.klanten[0].naam,'Lokale test');assert.equal(legacySaves,0);
  assert.equal(box.__test.pending(),false);assert.equal(timers.length,0);
+ // A manual pull with explicit confirmation establishes an acknowledged missing receipt.
+ incoming={...payload,materiaal:[lost,attached]}; incomingRevision='2026-12-22T11:01:00Z';
+ assert.equal(await box.gioCloudPull(),true);
+ incoming={...incoming,uren:[{uren:3}]}; incomingRevision='2026-12-22T11:02:00Z';
+ assert.equal(await box.__test.pull(true),true,'known absent receipt must not block unrelated automatic updates');
+ assert.equal(localData.uren[0].uren,3);assert.equal(localData.materiaal[1].bon,attached.bon);assert.match(status.textContent,/1 benoemde bijlage\(n\) zonder inhoud/);
+ // Same filename and same missing count, but a different booking: must stop.
+ const beforeMissing=JSON.stringify(localData);
+ incoming={...incoming,materiaal:[secondLost,attached]};incomingRevision='2026-12-22T11:03:00Z';
+ assert.equal(await box.__test.pull(true),false,'new missing booking must block automatic pull');
+ assert.equal(JSON.stringify(localData),beforeMissing);
+ // A corrected snapshot can be accepted explicitly; once the receipt is restored,
+ // another absence of that receipt cannot silently reuse the historical exception.
+ incoming={...incoming,materiaal:[attached,attached]};incomingRevision='2026-12-22T11:04:00Z';
+ assert.equal(await box.gioCloudPull(),true);
+ incoming={...incoming,materiaal:[lost,attached]};incomingRevision='2026-12-22T11:05:00Z';
+ assert.equal(await box.__test.pull(true),false);assert.equal(localData.materiaal[0].bon,attached.bon);
+ // Re-arm for original preview/no-write assertions.
+ incoming={...incoming,materiaal:[attached,attached]};incomingRevision='2026-12-22T11:06:00Z';
+ assert.equal(await box.gioCloudPull(),true);
  box.save();assert.equal(box.__test.pending(),true);assert.equal(timers.length,0);
  assert.equal(await box.gioCloudPush(),false);assert.equal(await box.gioCloudForcePush(),false);
  assert.ok(network.every(x=>x.opts.method==='GET'));

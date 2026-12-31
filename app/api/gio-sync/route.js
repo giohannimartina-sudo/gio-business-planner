@@ -1,3 +1,4 @@
+import { preservesKnownMissingAttachments } from './attachment-integrity.js';
 import { preservesProtectedInvoices } from './invoice-integrity.js';
 import { authorizeMaster, reply, masterConfig, masterHeaders, masterEndpoint, MASTER_KEY, writesEnabled } from './security.js';
 
@@ -51,6 +52,8 @@ export async function POST(req) {
       return conflict();
     if (current && !preservesProtectedInvoices(current.payload, body.payload))
       return reply({ conflict: true, protectedInvoices: true, error: 'Historische of definitieve factuurgegevens en gekoppelde betalingen mogen niet worden verwijderd of gewijzigd. Niets overschreven.' }, 409);
+    if (!preservesKnownMissingAttachments(current?.payload, body.payload))
+      return reply({ conflict: true, protectedAttachments: true, error: 'Nieuwe of gewijzigde benoemde bijlagen zonder inhoud mogen niet automatisch worden opgeslagen. Niets overschreven.' }, 409);
     const previousMs = current ? Date.parse(current.updated_at) : 0;
     if (current && !Number.isFinite(previousMs)) return conflict();
     const change = {

@@ -606,6 +606,33 @@ async function cloudPullCase(origin,dir){
   assert.equal(await fingerprint(frame),afterAuto);assert.match(await frame.locator('#gioCloudState').innerText(),/bijlage.*zonder inhoud/);
   assert.ok(cloudCalls.length>=5);assert.ok(cloudCalls.every(x=>x==='GET'));
   pass('cloud ophalen','automatisch ophalen met ontbrekende bijlage geblokkeerd; uitsluitend fictieve GET-verzoeken');
+  step='bekende historische bon en automatisch ophalen';
+  const known=structuredClone(automatic);
+  known.materiaal.push({datum:'2026-07-14',oms:'FICTIEF OUDE VERLOREN BON',bedrag:5,bonNaam:'FICTIEF-verloren.pdf',bon:''});
+  response={updated_at:'2026-12-29T20:04:00Z',payload:known};
+  diagnostics.allowIncomplete();diagnostics.allowCloudPull();
+  assert.equal(await frame.evaluate(()=>window.gioCloudPull()),true);
+  diagnostics.disallowIncomplete();diagnostics.disallowCloudPull();
+  const next=structuredClone(known);next.uren.push({datum:'2026-12-29',klant:'FICTIEF KLANT',project:'FICTIEF PROJECT',uren:2,bedrag:70});
+  response={updated_at:'2026-12-29T20:05:00Z',payload:next};
+  await frame.evaluate(()=>{document.activeElement?.blur?.();window.dispatchEvent(new Event('focus'))});
+  await frame.waitForFunction(()=>JSON.parse(localStorage.getItem('gioCloudSyncMetaV027')||'{}').lastRemote==='2026-12-29T20:05:00Z',null,{timeout:15000});
+  r=await frame.evaluate(async()=>({active:window.data,full:await window.gioLoadIndexedDB(),meta:JSON.parse(localStorage.getItem('gioCloudSyncMetaV027')||'{}')}));
+  verifyRecords(r.active,'known missing active');verifyRecords(r.full,'known missing IndexedDB');
+  assert.equal(r.full.materiaal.find(x=>x.oms==='FICTIEF OUDE VERLOREN BON')?.bon,'');
+  assert.equal(r.full.uren.length,next.uren.length);assert.equal(r.meta.blocked,false);
+  assert.match(await frame.locator('#gioCloudState').innerText(),/1 benoemde bijlage.*zonder inhoud/);
+  pass('cloud ophalen','bekende ontbrekende bon blijft gemeld; nieuwe uren arriveren automatisch met andere bestanden intact');
+  step='andere ontbrekende bon met zelfde naam en aantal';
+  const replacedMissing=structuredClone(next);replacedMissing.materiaal.find(x=>x.oms==='FICTIEF OUDE VERLOREN BON').bedrag=10;
+  response={updated_at:'2026-12-29T20:06:00Z',payload:replacedMissing};
+  const knownFingerprint=await fingerprint(frame);
+  await frame.evaluate(()=>{document.activeElement?.blur?.();window.dispatchEvent(new Event('focus'))});
+  await frame.waitForFunction(()=>JSON.parse(localStorage.getItem('gioCloudSyncMetaV027')||'{}').blocked===true,null,{timeout:15000});
+  assert.equal(await fingerprint(frame),knownFingerprint);assert.match(await frame.locator('#gioCloudState').innerText(),/bijlage.*zonder inhoud/);
+  assert.ok(cloudCalls.every(x=>x==='GET'));
+  pass('cloud ophalen','zelfde bestandsnaam/aantal, andere boekingsinhoud: automatische vervanging geblokkeerd');
+
  }catch(e){failures.push('cloud ophalen | '+step+' | '+e.message);console.error('FAIL cloud ophalen',step,e.message)}
  finally{if(context)await context.close().catch(()=>{})}
 }

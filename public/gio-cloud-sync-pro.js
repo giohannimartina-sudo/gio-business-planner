@@ -153,16 +153,33 @@ function safePayload(){
   delete clone.syncLog;
   return clone;
 }
+function missingAttachmentSignatures(payload){
+  const missing=[];
+  for(const k of ['projecten','materiaal','uitgaven'])for(const x of (Array.isArray(payload?.[k])?payload[k]:[])){
+    if(!x||typeof x!=='object'||Array.isArray(x))continue;
+    for(const [name,field] of [['pdfNaam','pdf'],['bonNaam','bon']]){
+      if(!String(x[name]??'').trim())continue;
+      const value=x[field],comma=typeof value==='string'?value.indexOf(','):-1;
+      if(typeof value==='string'&&value.startsWith('data:')&&comma>=0&&value.slice(comma+1).trim())continue;
+      // Exact record identity (excluding only the missing content field) prevents
+      // a reused filename, changed booking, or duplicate from inheriting approval.
+      const identity={...x};delete identity[field];
+      missing.push(canonical([k,field,identity]));
+    }
+  }
+  return missing;
+}
+function newMissingAttachments(previous,next){
+  const known=new Map();
+  for(const key of missingAttachmentSignatures(previous))known.set(key,(known.get(key)||0)+1);
+  let count=0;
+  for(const key of next){const n=known.get(key)||0;if(n>0)known.set(key,n-1);else count++}
+  return count;
+}
 function inspectCloudPayload(payload){
   if(!payload||typeof payload!=='object'||Array.isArray(payload)||!REQUIRED.every(k=>Object.prototype.hasOwnProperty.call(payload,k)&&Array.isArray(payload[k])&&payload[k].every(x=>x&&typeof x==='object'&&!Array.isArray(x))))
     throw new Error('Onvolledige cloudgegevens: elf geldige administratielijsten zijn vereist. Niets vervangen.');
-  let missing=0;
-  for(const k of ['projecten','materiaal','uitgaven'])for(const x of payload[k])for(const [name,field] of [['pdfNaam','pdf'],['bonNaam','bon']]){
-    if(!String(x[name]??'').trim())continue;
-    const value=x[field],comma=typeof value==='string'?value.indexOf(','):-1;
-    if(typeof value!=='string'||!value.startsWith('data:')||comma<0||!value.slice(comma+1).trim())missing++;
-  }
-  return missing;
+  return missingAttachmentSignatures(payload);
 }
 async function replaceData(payload,canApply){
   // Use the journaled cache/IndexedDB transaction, including an independent
@@ -177,6 +194,7 @@ async function replaceData(payload,canApply){
   }finally{applyingRemote=false}
 }
 function state(text,kind=''){
+  if(kind==='ok'){const missing=missingAttachmentSignatures(window.data).length;if(missing)text+=' Let op: '+missing+' benoemde bijlage(n) zonder inhoud.'}
   const e=$('gioCloudState');
   if(e){e.className='gioCloudState '+kind;e.textContent=text}
   if(typeof window.cloudStatusMsg==='function')window.cloudStatusMsg(text);
@@ -232,10 +250,12 @@ async function pull(silent=false){
         blockSync('Cloudversie lijkt ouder. Automatisch ophalen is gepauzeerd.');return false;
       }
     }
-    const absent=inspectCloudPayload(row.payload);
+    const missing=inspectCloudPayload(row.payload),absent=missing.length;
     if(absent){
-      if(silent){blockSync('Cloudversie bevat '+absent+' benoemde bijlage(n) zonder inhoud. Automatisch ophalen gepauzeerd; controleer de back-up.');return false}
-      if(!confirm('ONVOLLEDIG: '+absent+' benoemde cloudbijlage(n) zonder inhoud. Toch deze versie lokaal ophalen? De huidige volledige lokale versie blijft als herstelkopie bewaard.'))return false;
+      if(silent){
+        const unexpected=newMissingAttachments(data,missing);
+        if(unexpected){blockSync('Cloudversie bevat '+unexpected+' nieuwe of gewijzigde benoemde bijlage(n) zonder inhoud. Automatisch ophalen gepauzeerd; controleer de back-up.');return false}
+      }else if(!confirm('ONVOLLEDIG: '+absent+' benoemde cloudbijlage(n) zonder inhoud. Toch deze versie lokaal ophalen? De huidige volledige lokale versie blijft als herstelkopie bewaard.'))return false;
     }
     if(!silent){
       const localCounts=counts();
@@ -291,7 +311,7 @@ async function push(force=false,silent=false){
     if(!silent)state('Gegevens naar cloud sturen…');
     const {res,json}=await api('POST',{device_key:KEY,payload,base_updated_at:m.lastRemote,updated_by:device().name+' ('+device().id+')'},false,()=>!!trusted()&&trusted().token===m.token&&sameLocal(before,localUpdated)&&(!window.gioLocalStorageCanSync||window.gioLocalStorageCanSync()));
     if(res.status===409){
-      blockSync(json.protectedInvoices?'Factuurbeveiliging: historische of definitieve factuurgegevens wijken af. Lokale gegevens zijn behouden. Maak een back-up en vergelijk de versies. Niets overschreven.':'Conflict: cloudversie gewijzigd. Maak een lokale back-up en vergelijk de versies. Niets overschreven.');
+      blockSync(json.protectedAttachments?'Bijlagebeveiliging: nieuwe of gewijzigde benoemde bijlage zonder inhoud. Controleer eerst je back-up. Niets overschreven.':json.protectedInvoices?'Factuurbeveiliging: historische of definitieve factuurgegevens wijken af. Lokale gegevens zijn behouden. Maak een back-up en vergelijk de versies. Niets overschreven.':'Conflict: cloudversie gewijzigd. Maak een lokale back-up en vergelijk de versies. Niets overschreven.');
       log('Syncconflict gedetecteerd','warn');return false;
     }
     if(!res.ok){
