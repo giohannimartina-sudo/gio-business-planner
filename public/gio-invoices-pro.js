@@ -134,6 +134,8 @@ function totals(inv){
  const paid=(data.klantBetalingen||[]).filter(p=>p.factuurId!=null&&inv.id!=null&&String(p.factuurId)===String(inv.id)).reduce((s,p)=>s+(+p.bedrag||0),0);
  return{excl,btw,incl:excl+btw,paid,open:Math.max(0,excl+btw-paid)};
 }
+// Read-only totals for other views; the calculation and source records are unchanged.
+window.gioInvoiceReadTotals=inv=>totals(inv);
 function status(inv){
  if(legacySummary(inv))return inv.status||'Historisch';
  const t=totals(inv),d=days(inv.vervaldatum);

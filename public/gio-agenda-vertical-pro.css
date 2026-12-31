@@ -22,7 +22,22 @@
 #gioDashboardAgenda .gvWeekList{display:grid!important;grid-template-columns:100px 1fr!important;gap:6px!important;min-width:760px!important}
 #gioDashboardAgenda .gvWeekDate{background:#f4c400!important;color:#111!important;border-radius:8px!important;padding:10px!important;font-weight:900!important;text-align:center!important}
 #gioDashboardAgenda .gvWeekEvents{background:#f8fafc!important;border:1px solid #d1d5db!important;border-radius:8px!important;padding:6px!important;min-height:50px!important}
+/* Desktop keeps the approved horizontal weekday columns. On small screens,
+   display each date once with its own entries; no swipe is needed to read the week/month. */
+#gioDashboardAgenda .gvMobileWeekday{display:none}
 @media(max-width:800px){
- #gioDashboardAgenda .gvTable{min-width:950px!important}
- #gioDashboardAgenda .gvWeekList{min-width:700px!important}
+ #gioDashboardAgenda .gvToolbar{align-items:flex-start}
+ #gioDashboardAgenda .gvNav{flex-wrap:wrap;max-width:100%}
+ #gioDashboardAgenda .gvNav button{padding:8px;font-size:12px}
+ #gioDashboardAgenda .gvWeekList{min-width:0!important;grid-template-columns:minmax(74px,88px) minmax(0,1fr)!important}
+ #gioDashboardAgenda .gvWeekDate{padding:8px 4px!important;font-size:12px!important;overflow-wrap:anywhere}
+ #gioDashboardAgenda .gvWeekEvents{min-width:0;overflow-wrap:anywhere}
+ #gioDashboardAgenda .gvTable{display:block!important;min-width:0!important;max-width:100%!important;border-spacing:0!important}
+ #gioDashboardAgenda .gvTable thead{display:none!important}
+ #gioDashboardAgenda .gvTable tbody{display:grid!important;gap:6px;min-width:0}
+ #gioDashboardAgenda .gvTable tr{display:grid!important;grid-template-columns:minmax(52px,70px) minmax(0,1fr);gap:6px;min-width:0}
+ #gioDashboardAgenda .gvTable td:not(.gvDate):not(.gvActiveDay){display:none!important}
+ #gioDashboardAgenda .gvTable td.gvDate,#gioDashboardAgenda .gvTable td.gvActiveDay{display:block!important;width:auto!important;min-width:0!important;height:auto!important;min-height:50px;overflow-wrap:anywhere}
+ #gioDashboardAgenda .gvTable td.gvDate{display:flex!important;flex-direction:column;justify-content:center;align-items:center}
+ #gioDashboardAgenda .gvMobileWeekday{display:block;font-size:11px;text-transform:capitalize;margin-top:3px}
 }

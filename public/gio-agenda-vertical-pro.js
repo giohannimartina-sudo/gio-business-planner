@@ -26,7 +26,7 @@ function renderMonth(box){
 
  for(let day=1;day<=days;day++){
    const d=new Date(y,m,day,12),dateIso=iso(d),weekday=(d.getDay()+6)%7;
-   html+=`<tr class="${dateIso===today?'today':''}"><td class="gvDate">${day}</td>`;
+   html+=`<tr class="${dateIso===today?'today':''}"><td class="gvDate">${day}<span class="gvMobileWeekday">${esc(d.toLocaleDateString('nl-NL',{weekday:'short'}))}</span></td>`;
    for(let col=0;col<7;col++){
      if(col===weekday){
        const list=events(dateIso);

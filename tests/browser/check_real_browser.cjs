@@ -671,6 +671,95 @@ async function cloudPullCase(origin,dir){
  }catch(e){failures.push('cloud ophalen | '+step+' | '+e.message);console.error('FAIL cloud ophalen',step,e.message)}
  finally{if(context)await context.close().catch(()=>{})}
 }
+// Independent layout fixture: no real account, no existing browser profile or ledger.
+async function layoutCase(mode,origin,dir){
+ let context,step='initialisatie layout';
+ try{
+  context=await contextFor(path.join(dir,'layout-'+mode.name),mode,origin);
+  const {frame}=await preparePage(context,origin,'layout '+mode.name);
+  await seed(frame,'layout '+mode.name);
+  const dates=await frame.evaluate(()=>{
+   const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+   const now=new Date(),date=iso(now),before=new Date(now),after=new Date(now),old=new Date(now);
+   before.setDate(now.getDate()-1);after.setDate(now.getDate()+1);old.setDate(now.getDate()-20);
+   return {date,before:iso(before),after:iso(after),old:iso(old),days:new Date(now.getFullYear(),now.getMonth()+1,0,12).getDate()};
+  });
+  await frame.evaluate(d=>{
+   const base={klant:'FICTIEF KLANT',project:'FICTIEF PROJECT',medewerkerIds:[],historie:[],status:'Gepland'};
+   window.data.planning.push(
+    {...base,id:'FICTIEF-LAYOUT-RANGE',project:'FICTIEF MEERDAAGS',datum:d.before,startdatum:d.before,einddatum:d.after,starttijd:'08:15'},
+    {...base,id:'FICTIEF-LAYOUT-LEGACY',project:'FICTIEF LEGACY',datum:d.date,startdatum:d.date,einddatum:d.date,tijd:'11:00',status:'Gereed'},
+    {...base,id:'FICTIEF-LAYOUT-OLD',project:'FICTIEF VORIGE',datum:d.old,startdatum:d.old,einddatum:d.old,tijd:'14:00'}
+   );
+   window.data.facturen.push(
+    {factuurnummer:'FICTIEF-OUD-POS',project:'FICTIEF PROJECT',datum:d.date,totaal:300,open:90,status:'Verzonden'},
+    {factuurnummer:'FICTIEF-OUD-NEG',project:'FICTIEF PROJECT',datum:d.date,totaal:100,open:-20,status:'Betaald'},
+    {id:'FICTIEF-PRO',nummer:'FICTIEF-NIEUW',klant:'FICTIEF KLANT',datum:d.date,regels:[{omschrijving:'FICTIEF',aantal:1,prijs:100,btw:21}],status:'Verzonden'}
+   );
+   window.data.klantBetalingen.push({id:'FICTIEF-PROJECTPAY',project:'FICTIEF PROJECT',bedrag:300,datum:d.date},{id:'FICTIEF-LINKEDPAY',factuurId:'FICTIEF-PRO',bedrag:21,datum:d.date},{id:'FICTIEF-OTHERPAY',factuurId:'ANDERE',bedrag:800,datum:d.date});
+   window.data.dashboardSettings={period:'maand',maandDoel:1000};window.save();
+  },dates);
+  await storageReady(frame);
+  const captured=async()=>frame.evaluate(async()=>{
+   const select=d=>JSON.stringify(Object.fromEntries(['planning','uren','materiaal','projecten','klanten','facturen','klantBetalingen','uitgaven'].map(k=>[k,d[k]])));
+   return {active:select(window.data),full:select(await window.gioLoadIndexedDB())};
+  });
+  const original=await captured();
+  assert.equal(original.active,original.full);
+  step='dashboard bedragen en meerdaagse planning';
+  await openSection(frame,'dashboard','Dashboard');
+  await frame.waitForFunction(()=>typeof window.gioInvoiceReadTotals==='function'&&!!document.getElementById('gioDashKpis'),null,{timeout:15000});
+  await frame.evaluate(()=>window.gioRenderDashboardPro());
+  await frame.locator('#gioDashboardPro').waitFor({state:'visible',timeout:10000});
+  const kpi=await frame.locator('#gioDashKpis').innerText();
+  assert.match(kpi,/521,00/);assert.match(kpi,/170,00/);
+  const invoices=await frame.locator('#gioDashOpen').innerText();
+  assert.match(invoices,/FICTIEF-OUD-POS/);assert.match(invoices,/FICTIEF-OUD-NEG/);assert.match(invoices,/Negatief saldo/);
+  const plans=await frame.locator('#gioDashPlanning').innerText();
+  assert.match(plans,/FICTIEF MEERDAAGS/);assert.match(plans,/08:15/);assert.match(plans,/FICTIEF LEGACY/);assert.doesNotMatch(plans,/FICTIEF VORIGE/);
+  pass(mode.name,'dashboard: historische en PRO-bedragen, negatief saldo en doorlopende dagplanning');
+  step='weekkalender en navigatie';
+  await frame.locator('#gioDashboardAgenda .gvWeekList').waitFor({state:'visible',timeout:18000});
+  const calendar=frame.locator('#gioDashboardAgenda');
+  assert.equal(await calendar.locator('.gvWeekDate').count(),7);
+  assert.match(await calendar.innerText(),/FICTIEF MEERDAAGS/);
+  // Actual controls, not calls to hidden app state.
+  await calendar.locator('[data-gv="next"]').click();
+  await calendar.locator('[data-gv="prev"]').click();
+  await calendar.locator('[data-gv="today"]').click();
+  assert.match(await calendar.innerText(),/FICTIEF LEGACY/);
+  const width=()=>calendar.evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth}));
+  if(mode.isMobile){const w=await width();assert.ok(w.width>0&&w.scroll<=w.width+2,JSON.stringify(w)+' week calendar spills on mobile');}
+  pass(mode.name,'weekkalender: zeven dagen, vorige/volgende/vandaag en leesbare viewport');
+  step='maandkalender';
+  await frame.locator('#gioAgendaMode').selectOption('maand');
+  await calendar.locator('.gvTable').waitFor({state:'visible',timeout:10000});
+  assert.equal(await calendar.locator('tbody tr').count(),dates.days);
+  const cell=calendar.locator('td.gvActiveDay[data-date="'+dates.date+'"]');
+  assert.match(await cell.innerText(),/FICTIEF MEERDAAGS/);assert.match(await cell.innerText(),/FICTIEF LEGACY/);
+  if(mode.isMobile){
+   const w=await width();assert.ok(w.width>0&&w.scroll<=w.width+2,JSON.stringify(w)+' month calendar spills on mobile');
+   assert.ok(await calendar.locator('.gvMobileWeekday').first().isVisible(),'mobile date weekday must be visible');
+  }else{
+   assert.equal(await calendar.locator('thead th').count(),8);
+   assert.ok(await calendar.locator('thead').isVisible(),'desktop approved weekday columns retained');
+   assert.equal(await calendar.locator('.gvMobileWeekday').first().isVisible(),false);
+  }
+  await calendar.locator('[data-gv="next"]').click();await calendar.locator('[data-gv="today"]').click();
+  assert.equal(await calendar.locator('td.gvActiveDay[data-date="'+dates.date+'"]').count(),1);
+  pass(mode.name,'maandkalender: huidige maand, volgende/vandaag, behoud desktop- en compacte mobiele indeling');
+  step='planning en terug naar dashboard';
+  await openSection(frame,'planningpro2','Planning PRO','gioPlanningProInit');
+  await frame.locator('#gioPlanTabs').getByRole('button',{name:'Vandaag',exact:true}).click();
+  const list=await frame.locator('#gioPlanList').innerText();
+  assert.match(list,/FICTIEF MEERDAAGS/);assert.match(list,/FICTIEF LEGACY/);assert.doesNotMatch(list,/FICTIEF VORIGE/);
+  await openSection(frame,'dashboard','Dashboard');
+  assert.match(await frame.locator('#gioDashPlanning').innerText(),/FICTIEF MEERDAAGS/);
+  assert.deepEqual(await captured(),original,'layout/navigation must not alter active or persisted administrative records');
+  pass(mode.name,'planningfilter Vandaag, terug naar dashboard en alle geteste records ongewijzigd');
+ }catch(e){failures.push('layout '+mode.name+' | '+step+' | '+e.message);console.error('FAIL layout',mode.name,step,e.message);}
+ finally{if(context)await context.close().catch(()=>{})}
+}
 async function main(){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gio-real-browser-'));
  try{
@@ -678,6 +767,7 @@ async function main(){
   const origin='http://127.0.0.1:'+server.address().port;
   console.log('Isolated loopback fixture; no real account, no network cloud. PDF bytes:',pdf.length,'PNG bytes:',png.length);
   for(const mode of modes)await runMode(mode,origin,dir);
+  for(const mode of modes)await layoutCase(mode,origin,dir);
   await missingNameCase(origin,dir);
   await restoreCase(origin,dir);
   await historyCase(origin,dir);

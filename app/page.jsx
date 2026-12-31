@@ -88,13 +88,13 @@ export default function Home() {
 
     const invoices = doc.createElement('script');
     invoices.id = 'gio-invoices-pro-js';
-    invoices.src = '/gio-invoices-pro.js?v=038';
+    invoices.src = '/gio-invoices-pro.js?v=039';
     invoices.defer = true;
     doc.body.appendChild(invoices);
 
     const dashboardPro = doc.createElement('script');
     dashboardPro.id = 'gio-dashboard-pro-js';
-    dashboardPro.src = '/gio-dashboard-pro.js?v=032';
+    dashboardPro.src = '/gio-dashboard-pro.js?v=033';
     dashboardPro.defer = true;
     doc.body.appendChild(dashboardPro);
 
@@ -198,12 +198,12 @@ export default function Home() {
       const css = doc.createElement('link');
       css.id = 'gio-agenda-vertical-pro-css';
       css.rel = 'stylesheet';
-      css.href = '/gio-agenda-vertical-pro.css?v=001';
+      css.href = '/gio-agenda-vertical-pro.css?v=002';
       doc.head.appendChild(css);
 
       const agenda = doc.createElement('script');
       agenda.id = 'gio-agenda-vertical-pro-js';
-      agenda.src = '/gio-agenda-vertical-pro.js?v=001';
+      agenda.src = '/gio-agenda-vertical-pro.js?v=002';
       doc.body.appendChild(agenda);
     }, 5000);
 
