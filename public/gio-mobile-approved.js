@@ -25,9 +25,17 @@
 
   function go(id){
     if(id === '__more'){ openMore(); return; }
+    // Mobile routes must never fall back to the legacy cloud account screen.
+    if(id === 'cloud') id = 'cloudpro2';
+    const proInit = id === 'cloudpro2' ? 'gioCloudInit' : id === 'dataguardpro' ? 'gioGuardInit' : null;
+    if(proInit && (!document.getElementById(id) || typeof window[proInit] !== 'function')){
+      window.alert('PRO-functie wordt nog geladen. Wacht even en probeer opnieuw.');
+      return;
+    }
     const btn = findDesktopButton(id);
     if(typeof window.show === 'function' && document.getElementById(id)){
       window.show(id, btn || document.querySelector('aside nav button'));
+      if(proInit) window[proInit]();
     }
     document.querySelectorAll('#gioBottomDock button').forEach(b => {
       b.classList.toggle('active', b.dataset.mobilePage === id);
@@ -123,8 +131,9 @@
       ${menuButton('💳','Betalingen','betalingen')}
       ${menuButton('📄','Offertes','offertes')}
       ${menuButton('🧾','Facturen','facturatiepro')}
-      ${menuButton('☁️','Cloud & synchronisatie','cloud','gioPrimary')}
+      ${menuButton('☁️','Cloud Sync & Data PRO','cloudpro2','gioPrimary')}
       ${menuButton('💾','Back-up / Export','export')}
+      ${menuButton('🛡️','Stabiliteit & Back-up','dataguardpro')}
       ${menuButton('📈','Balans / Analyse','rapport')}
       ${menuButton('📦','Projectarchief','archief')}
       ${menuButton('🏖️','Vrije dagen','vrijedagen')}
@@ -142,7 +151,7 @@
       ${menuButton('👤','Nieuwe klant','klanten')}
       ${menuButton('📁','Nieuw project','projecten')}
       ${menuButton('📦','Voorraad','voorraad')}
-      ${menuButton('☁️','Synchroniseren','cloud')}
+      ${menuButton('☁️','Cloud Sync & Data PRO','cloudpro2')}
     </div>`);
   }
 
@@ -172,6 +181,8 @@
   function init(){
     document.documentElement.dataset.gioMobileApproved='001';
     ensureBottomNav();
+    const cloudMini = document.querySelector('#gioMobileTop .gioCloudMini');
+    if(cloudMini) cloudMini.onclick = () => go('cloudpro2');
     ensureHero();
     ensureOverlay();
     ensureFab();

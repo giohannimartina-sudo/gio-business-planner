@@ -16,7 +16,7 @@ export default function Home() {
 
     const script = doc.createElement('script');
     script.id = 'gio-approved-js';
-    script.src = '/gio-mobile-approved.js?v=032';
+    script.src = '/gio-mobile-approved.js?v=033';
     script.defer = true;
     doc.body.appendChild(script);
 

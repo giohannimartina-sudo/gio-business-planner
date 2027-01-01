@@ -221,7 +221,24 @@ async function runMode(mode,origin,dir){
   ({page,frame,diagnostics}=await preparePage(context,origin,mode.name));
   const size=await frame.evaluate(()=>({w:innerWidth,mobile:matchMedia('(max-width:800px)').matches}));
   assert.equal(size.mobile,!!mode.isMobile);
-  if(mode.isMobile){await frame.locator('#gioBottomDock').waitFor({state:'visible',timeout:8000});await frame.locator('#gioBottomDock [data-mobile-page="__more"]').click();await frame.locator('#gioOverlayBody').waitFor({state:'visible',timeout:8000});await frame.evaluate(()=>window.gioApprovedGo('dashboard'));}
+  if(mode.isMobile){
+   step='mobiele zichtbare PRO-menu, wolkje en snelmenu';
+   const records=()=>frame.evaluate(()=>JSON.stringify(['uren','klanten','facturen','offertes','planning','uitgaven','materiaal','projecten','vrijedagen','kmRegistraties','klantBetalingen'].map(k=>window.data[k])));
+   const before=await records();
+   const more=frame.locator('#gioBottomDock [data-mobile-page="__more"]');const menu=frame.locator('#gioOverlayBody');
+   await more.waitFor({state:'visible',timeout:8000});
+   await more.click();await menu.waitFor({state:'visible',timeout:8000});
+   const secure=menu.getByRole('button',{name:'Cloud Sync & Data PRO'});const guard=menu.getByRole('button',{name:'Stabiliteit & Back-up'});
+   assert.equal(await secure.count(),1,'Mobiele menu moet precies één veilige cloudtegel tonen');
+   assert.equal(await guard.count(),1,'Mobiele menu moet precies één PRO-back-uptegel tonen');
+   await secure.click();await frame.locator('#cloudpro2').waitFor({state:'visible',timeout:8000});assert.equal(await frame.locator('#cloud').isVisible(),false);
+   await more.click();await guard.click();await frame.locator('#dataguardpro').waitFor({state:'visible',timeout:8000});
+   await frame.locator('#gioMobileTop .gioCloudMini').click();await frame.locator('#cloudpro2').waitFor({state:'visible',timeout:8000});assert.equal(await frame.locator('#cloud').isVisible(),false);
+   await frame.locator('#gioMobileFab').click();await secure.click();await frame.locator('#cloudpro2').waitFor({state:'visible',timeout:8000});assert.equal(await frame.locator('#cloud').isVisible(),false);
+   await more.click();await menu.getByRole('button',{name:'Back-up / Export'}).click();await frame.locator('#export').waitFor({state:'visible',timeout:8000});
+   await frame.locator('#gioBottomDock [data-mobile-page="dashboard"]').click();await frame.locator('#dashboard').waitFor({state:'visible',timeout:8000});
+   assert.equal(await records(),before,'Navigeren mag geen administratieve gegevens veranderen');pass(mode.name,step);
+  }
   else await frame.locator('aside nav').waitFor({state:'visible',timeout:8000});
   pass(mode.name,'weergave en navigatiescherm');
   step='fictief project en uren';await seed(frame,mode.name);pass(mode.name,step);
